@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 Autonomy / OpenPLC Project
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Autonomy®
 /**
  * Shared library-build orchestrator.
  *
@@ -91,6 +91,23 @@ export interface LibraryBuildArgs {
 const LIBRARY_MANIFEST_REL_PATH = 'library.json'
 const STLIB_OUT_DIR = 'build'
 
+/** The HMI widget blocks the project data carries (`hmi.widgets`), each a name and its whole source. */
+function hmiWidgetSources(projectData: object): Array<{ name: string; source: string }> {
+  const hmi = 'hmi' in projectData ? projectData.hmi : undefined
+  const widgets = typeof hmi === 'object' && hmi !== null && 'widgets' in hmi ? hmi.widgets : undefined
+  if (!Array.isArray(widgets)) return []
+  return widgets.flatMap((w: unknown) =>
+    typeof w === 'object' &&
+    w !== null &&
+    'name' in w &&
+    'source' in w &&
+    typeof w.name === 'string' &&
+    typeof w.source === 'string'
+      ? [{ name: w.name, source: w.source }]
+      : [],
+  )
+}
+
 /**
  * Run the full library-build pipeline.  Pure with respect to its
  * arguments — every side effect funnels through `port` or `emit`.
@@ -123,7 +140,7 @@ export async function runLibraryBuildPipeline(
   }
 
   // -------------------------------------------------------------------------
-  // Stage 1: manifest validation + XML generation
+  // Stage 1: manifest validation + stub program for the transpiler
   // -------------------------------------------------------------------------
   const project: PLCProject = {
     meta: { name: '', type: 'plc-library' },
@@ -133,7 +150,7 @@ export async function runLibraryBuildPipeline(
   if ('error' in stage1) {
     return fail(emit, stage1.error)
   }
-  const { projectData: stubbedData, knownPous, manifest } = stage1
+  const { projectData: stubbedData, knownPous, manifest, declaredGlobals } = stage1
   emit({ message: `Manifest OK — building "${manifest.name}" v${manifest.version}.`, level: 'info' })
 
   // -------------------------------------------------------------------------
@@ -247,8 +264,9 @@ export async function runLibraryBuildPipeline(
   const stage5 = libraryBuildFromTranspiledSt(programSt, knownPous, manifest, {
     pouDocs,
     dependencyArchives: depArchives,
-    dependencyRefs: enabledLibraryRefs,
+    widgetSources: hmiWidgetSources(projectData),
     nativeSources,
+    declaredGlobals,
   })
   if (!stage5.success) {
     for (const err of stage5.errors) {

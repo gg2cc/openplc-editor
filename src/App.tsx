@@ -22,6 +22,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import pyrightWorkerUrl from 'browser-basedpyright/dist/pyright.worker.js?url'
 import { useCallback, useEffect, useRef } from 'react'
 
+import { appStore, editorPorts } from './composition-root'
 import { AIChatPanel } from './frontend/components/_features/[workspace]/ai-chat'
 import { AcuExhaustionModal } from './frontend/components/_features/[workspace]/ai-settings-panel'
 import { setPythonLspWorkerUrl } from './frontend/components/_features/[workspace]/editor/monaco/python-lsp'
@@ -31,14 +32,15 @@ import { WorkspaceScreen } from './frontend/screens/workspace-screen'
 import { trackAcuExhausted, trackUpgradeCtaClicked } from './frontend/services/ai/telemetry'
 import { configureSaveResume } from './frontend/services/resume-save-after-sign-in'
 import { bootStLsp } from './frontend/services/st-lsp/boot'
-import { openPLCStoreBase, useOpenPLCStore } from './frontend/store'
+import { OpenPLCStoreProvider, useOpenPLCStore } from './frontend/store'
 import { installNumberInputWheelGuard } from './frontend/utils/number-input-wheel'
 import { stlibsToSystemLibraries } from './frontend/utils/stlib-to-system-library'
+import { selectIsEditingLocked } from './frontend/store/slices/workspace/selectors'
 import { listenForProviderSignIns } from './middleware/adapters/editor/edge-account-adapter'
 import { getEdgeWebUrl } from './middleware/adapters/editor/system-adapter'
 import { transpileProjectStInProcess } from './middleware/adapters/editor/transpile-project-st'
-import { setMenuProjectOpen } from './middleware/adapters/editor/window-adapter'
-import { editorPorts, packageUpdateNotifier, setProjectPath, setRuntimeIpAddress } from './middleware/editor-platform'
+import { setMenuDebuggerActive, setMenuProjectOpen } from './middleware/adapters/editor/window-adapter'
+import { packageUpdateNotifier, setProjectPath, setRuntimeIpAddress } from './middleware/editor-platform'
 import { ExtensionPanelProvider, PlatformProvider } from './middleware/shared/providers'
 
 /**
@@ -60,11 +62,7 @@ const hydrateLibraries = () => {
   // archive shape doesn't).  Both feed the same slice so the tree
   // and the manager stay in sync.
   Promise.all([editorPorts.library.loadAll(), editorPorts.library.listInstalled()])
-    .then(([archives, installed]) => {
-      const actions = openPLCStoreBase.getState().libraryActions
-      actions.setSystemLibraries(stlibsToSystemLibraries(archives))
-      actions.setBundledLibraryNames(installed.filter((l) => l.bundled).map((l) => l.name))
-    })
+    .then(([archives, installed]) => appStore.getState().libraryActions.applyInstalledLibraries(archives, installed))
     .catch((err) => {
       console.error('Failed to load .stlib libraries:', err)
     })
@@ -94,7 +92,7 @@ setPythonLspWorkerUrl(pyrightWorkerUrl)
 // Seed before the first render so the chat entry point and inline completions see the real
 // consent state instead of the store's conservative default flipping a frame later.
 if (editorPorts.ai) {
-  const { setAIEnabled, setAIConsented } = openPLCStoreBase.getState().aiActions
+  const { setAIEnabled, setAIConsented } = appStore.getState().aiActions
   setAIEnabled(editorPorts.ai.isFeatureEnabled)
   setAIConsented(editorPorts.ai.hasUserConsented)
 }
@@ -200,10 +198,16 @@ const AiBillingNotice = () => {
 // to avoid pulling its top-level side effects into modules that
 // only need the boot wrapper.
 void import('monaco-editor').then((monaco) => {
-  bootStLsp(editorPorts, monaco)
+  bootStLsp(appStore, editorPorts, monaco)
 })
 
-export default function App() {
+if (process.env.OPENPLC_E2E_DEBUG_SEAM === '1') {
+  void import('./frontend/services/testing/debug-session-seam').then(({ installDebugSessionSeam }) => {
+    installDebugSessionSeam(appStore, window)
+  })
+}
+
+function AppContent() {
   const {
     project: {
       meta: { path },
@@ -225,6 +229,11 @@ export default function App() {
     setMenuProjectOpen(projectPath !== '')
   }, [projectPath])
 
+  const isEditingLocked = useOpenPLCStore(selectIsEditingLocked)
+  useEffect(() => {
+    setMenuDebuggerActive(isEditingLocked)
+  }, [isEditingLocked])
+
   return (
     <PlatformProvider ports={editorPorts}>
       <AiBillingNotice />
@@ -233,5 +242,13 @@ export default function App() {
         <AppLayout>{path === '' ? <StartScreen /> : <WorkspaceScreen />}</AppLayout>
       </ExtensionPanelProvider>
     </PlatformProvider>
+  )
+}
+
+export default function App() {
+  return (
+    <OpenPLCStoreProvider store={appStore}>
+      <AppContent />
+    </OpenPLCStoreProvider>
   )
 }

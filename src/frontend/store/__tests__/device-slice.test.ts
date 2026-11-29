@@ -416,7 +416,7 @@ describe('createDeviceSlice', () => {
       expect(store.getState().deviceLicense.awaitingPurchaseUntil).toBeNull()
     })
 
-    it('a board change drops the licence AND the purchase watch — both were bound to the OLD board', () => {
+    it('a board change drops the license AND the purchase watch — both were bound to the OLD board', () => {
       // setDeviceBoard already wipes everything else that is board-specific
       // (platform options, the pin-table row, vendor-screen data). A licence
       // report is just as board-specific: it was verified against the previous
@@ -485,7 +485,7 @@ describe('createDeviceSlice', () => {
       expect(archive?.['Raspberry Pi 4']?.enabled).toBe(false)
     })
 
-    it('leaves the licence alone when setDeviceBoard is called with the same board', () => {
+    it('leaves the license alone when setDeviceBoard is called with the same board', () => {
       // The device screen re-sets the board on several paths; only an actual
       // change invalidates the licence — or ends a running purchase watch.
       const store = makeStore()
@@ -497,6 +497,31 @@ describe('createDeviceSlice', () => {
 
       expect(store.getState().deviceLicense.report).toEqual(LICENSED)
       expect(store.getState().deviceLicense.awaitingPurchaseUntil).not.toBeNull()
+    })
+
+    it('a port change drops the license, the same port keeps it', () => {
+      const store = makeStore()
+      store.getState().deviceActions.setCommunicationPort('/dev/ttyACM0')
+      store.getState().deviceActions.setDeviceLicenseReport(LICENSED)
+
+      store.getState().deviceActions.setCommunicationPort('/dev/ttyACM0')
+      expect(store.getState().deviceLicense.report).toEqual(LICENSED)
+
+      store.getState().deviceActions.setCommunicationPort('/dev/ttyACM1')
+      expect(store.getState().deviceLicense).toEqual({ phase: 'idle', report: null, awaitingPurchaseUntil: null })
+    })
+
+    it('an address change drops the license, unless the same device only moved', () => {
+      const store = makeStore()
+      store.getState().deviceActions.setRuntimeIpAddress('192.168.0.10')
+      store.getState().deviceActions.setDeviceLicenseReport(LICENSED)
+
+      store.getState().deviceActions.setRuntimeIpAddress('192.168.0.10')
+      store.getState().deviceActions.setRuntimeIpAddress('192.168.0.20', { sameDevice: true })
+      expect(store.getState().deviceLicense.report).toEqual(LICENSED)
+
+      store.getState().deviceActions.setRuntimeIpAddress('192.168.0.30')
+      expect(store.getState().deviceLicense.report).toBeNull()
     })
 
     it('clearDeviceDefinitions clears licensing and the watch — a new project may select another board', () => {
@@ -609,11 +634,11 @@ describe('createDeviceSlice', () => {
       expect(cfg.runtimeIpAddress).toBe(defaultDeviceConfiguration.runtimeIpAddress)
     })
 
-    it('restores persistent-storage settings from the project configuration', () => {
+    it("keeps the project's persistent storage settings and archive on load", () => {
       const store = makeStore()
-      const settings = { enabled: true, path: '/data/retain.bin', flushSeconds: 12 }
-      const byBoard = { 'OpenPLC Runtime v4': settings }
-
+      const settings = { enabled: true, path: '/var/lib/openplc/retain', flushSeconds: 5 }
+      const other = { enabled: false, path: '/data/esp.bin', flushSeconds: 10 }
+      const byBoard = { 'OpenPLC Runtime v4': settings, 'ESP8266 NodeMCU': other }
       store.getState().deviceActions.setDeviceDefinitions({
         configuration: {
           deviceBoard: 'OpenPLC Runtime v4',
@@ -625,6 +650,57 @@ describe('createDeviceSlice', () => {
       const cfg = store.getState().deviceDefinitions.configuration
       expect(cfg.persistentStorage).toEqual(settings)
       expect(cfg.persistentStorageByBoard).toEqual(byBoard)
+    })
+
+    it('attributes legacy flat persistent storage to the saved board', () => {
+      const store = makeStore()
+      const settings = { enabled: true, path: '', flushSeconds: 5 }
+      store.getState().deviceActions.setDeviceDefinitions({
+        configuration: { deviceBoard: 'OpenPLC Runtime v4', persistentStorage: settings },
+      })
+
+      const configuration = store.getState().deviceDefinitions.configuration
+      expect(configuration.persistentStorage).toEqual(settings)
+      expect(configuration.persistentStorageByBoard).toEqual({ 'OpenPLC Runtime v4': settings })
+    })
+
+    it('restores the active board bucket when the flat view is absent', () => {
+      const store = makeStore()
+      const settings = { enabled: true, path: '/x', flushSeconds: 5 }
+      store.getState().deviceActions.setDeviceDefinitions({
+        configuration: {
+          deviceBoard: 'OpenPLC Runtime v4',
+          persistentStorageByBoard: { 'OpenPLC Runtime v4': settings },
+        },
+      })
+
+      expect(store.getState().deviceDefinitions.configuration.persistentStorage).toEqual(settings)
+    })
+
+    it("switching board after load restores the other board's settings", () => {
+      const store = makeStore()
+      const v4 = { enabled: true, path: '/v4', flushSeconds: 5 }
+      const esp = { enabled: false, path: '/esp', flushSeconds: 9 }
+      store.getState().deviceActions.setDeviceDefinitions({
+        configuration: {
+          deviceBoard: 'OpenPLC Runtime v4',
+          persistentStorage: v4,
+          persistentStorageByBoard: { 'OpenPLC Runtime v4': v4, 'ESP8266 NodeMCU': esp },
+        },
+      })
+
+      store.getState().deviceActions.setDeviceBoard('ESP8266 NodeMCU')
+      expect(store.getState().deviceDefinitions.configuration.persistentStorage).toEqual(esp)
+      store.getState().deviceActions.setDeviceBoard('OpenPLC Runtime v4')
+      expect(store.getState().deviceDefinitions.configuration.persistentStorage).toEqual(v4)
+    })
+
+    it('does not create storage settings when the project never configured them', () => {
+      const store = makeStore()
+      store.getState().deviceActions.setDeviceDefinitions({ configuration: { deviceBoard: 'OpenPLC Runtime v4' } })
+      const configuration = store.getState().deviceDefinitions.configuration
+      expect(configuration.persistentStorage).toBeUndefined()
+      expect(configuration.persistentStorageByBoard).toBeUndefined()
     })
 
     it('sets pinMapping', () => {
@@ -1733,6 +1809,25 @@ describe('createDeviceSlice', () => {
       store.getState().deviceActions.setPlcSwitchPosition('stop')
       store.getState().deviceActions.setPlcSwitchPosition(null)
       expect(store.getState().runtimeConnection.switchPosition).toBeNull()
+    })
+  })
+
+  // -----------------------------------------------------------------------
+  // setRuntimeLicense
+  // -----------------------------------------------------------------------
+  describe('setRuntimeLicense', () => {
+    it('defaults to null, meaning not reported', () => {
+      expect(makeStore().getState().runtimeConnection.license).toBeNull()
+    })
+
+    it('records the reported licence and clears it', () => {
+      const store = makeStore()
+      store.getState().deviceActions.setRuntimeLicense('gpl')
+      expect(store.getState().runtimeConnection.license).toBe('gpl')
+      store.getState().deviceActions.setRuntimeLicense('commercial')
+      expect(store.getState().runtimeConnection.license).toBe('commercial')
+      store.getState().deviceActions.setRuntimeLicense(null)
+      expect(store.getState().runtimeConnection.license).toBeNull()
     })
   })
 

@@ -1,3 +1,11 @@
+import {
+  HMI_SETTINGS_PATH,
+  hmiScreenPath,
+  hmiWidgetPath,
+  readHmiFiles,
+  writeHmiFiles,
+} from '@root/middleware/shared/utils/hmi/project-files'
+
 import type { PlatformCapabilities } from '../../middleware/shared/ports/platform-capabilities'
 import type {
   ProjectPort,
@@ -6,7 +14,7 @@ import type {
   WriteProjectFiles,
 } from '../../middleware/shared/ports/project-port'
 import type { PLCDataType, PLCPou, PLCVariable } from '../../middleware/shared/ports/types'
-import { openPLCStoreBase } from '../store'
+import type { OpenPLCStore, RootState } from '../store'
 import type { LadderFlowType } from '../store/slices/ladder'
 import { validateVariableSet } from '../store/slices/project/validation/variables'
 import { flushFlowWriteBacks } from '../store/slices/shared/flow-writeback'
@@ -24,14 +32,15 @@ import { carryEditorMetadata } from '../utils/PLC/variable-metadata'
 import { collectDebugVariables, sanitizePou } from '../utils/save-project'
 import { toast } from '../utils/toast'
 import { pickContentForSave } from '../utils/version-control-content'
-import { collectScreenPersistenceKeys } from '../utils/vpp/persistence-keys'
+import { serializeOwnedSlice } from '../utils/vpp/owned-slice'
+import { collectLinkedScreenKeys, linkedScreenNames } from '../utils/vpp/persistence-keys'
 import { isSaveBlockedByEndedSession, resumeSaveAfterEdgeSignIn } from './resume-save-after-sign-in'
 import { executeSaveProjectAs } from './save-project-as'
 
 /** Join path segments with forward slashes (platform-agnostic, works with Node's fs on all OSes). */
 const joinPath = (...parts: string[]): string => parts.join('/').replace(/\/+/g, '/')
 
-type StoreState = ReturnType<typeof openPLCStoreBase.getState>
+type StoreState = RootState
 
 type ProjectFileCategory =
   | 'pou'
@@ -42,6 +51,7 @@ type ProjectFileCategory =
   | 'project-json'
   | 'library-manifest'
   | 'data-type'
+  | 'hmi'
 
 type ProjectFileSpec = {
   path: string
@@ -66,6 +76,14 @@ function buildProjectJsonContent(state: StoreState): string {
   const libraries = [...declared, ...derived].sort((a, b) => a.name.localeCompare(b.name))
   // A re-saved library must round-trip as `plc-library`, not silently downgrade to `plc-project`.
   const metaType: 'plc-project' | 'plc-library' = project.meta.type === 'plc-library' ? 'plc-library' : 'plc-project'
+  // vppExtensions is opaque: packages with no screen payloads are pruned so dead package ids do
+  // not accrete across install/uninstall cycles, and a project that has never used a VPP
+  // extension stays byte-identical with its baseline shape.
+  const rawVppExtensions = project.data.vppExtensions
+  const prunedVppExtensions = rawVppExtensions
+    ? Object.fromEntries(Object.entries(rawVppExtensions).filter(([, screens]) => Object.keys(screens).length > 0))
+    : undefined
+  const hasVppExtensions = prunedVppExtensions !== undefined && Object.keys(prunedVppExtensions).length > 0
   return JSON.stringify(
     {
       meta: { name: project.meta.name, type: metaType },
@@ -78,6 +96,7 @@ function buildProjectJsonContent(state: StoreState): string {
         configuration: project.data.configurations,
         libraries,
         debugVariables,
+        ...(hasVppExtensions ? { vppExtensions: prunedVppExtensions } : {}),
       },
     },
     null,
@@ -143,6 +162,10 @@ function* iterateProjectFiles(state: StoreState): Generator<ProjectFileSpec> {
       }
     }
 
+    for (const f of writeHmiFiles(project.data.hmi)) {
+      yield { path: f.relativePath, content: f.content, category: 'hmi' }
+    }
+
     yield {
       path: 'devices/configuration.json',
       content: JSON.stringify(deviceDefinitions.configuration, null, 2),
@@ -162,6 +185,10 @@ function* iterateProjectFiles(state: StoreState): Generator<ProjectFileSpec> {
     content: buildProjectJsonContent(state),
     category: 'project-json',
   }
+
+  if (isLibrary)
+    for (const widget of project.data.hmi?.widgets ?? [])
+      yield { path: hmiWidgetPath(widget.name), content: widget.source, category: 'hmi' }
 
   if (isLibrary && typeof project.data.libraryManifest === 'string') {
     yield {
@@ -240,20 +267,33 @@ function serializeProjectFile(
     return dt ? [buildDataTypeSpec(dt)] : []
   }
 
+  if (file.type === 'hmi-screen' || file.type === 'hmi-widget' || file.type === 'hmi-settings') {
+    const hmiFiles = writeHmiFiles(project.data.hmi)
+    const own =
+      file.type === 'hmi-screen'
+        ? hmiScreenPath(fileName)
+        : file.type === 'hmi-widget'
+          ? hmiWidgetPath(fileName)
+          : HMI_SETTINGS_PATH
+    return hmiFiles
+      .filter((f) => f.relativePath === own || f.relativePath === HMI_SETTINGS_PATH)
+      .map((f) => ({ path: f.relativePath, content: f.content, category: 'hmi' }))
+  }
+
   // resource: lives in project.json
   return [{ path: 'project.json', content: buildProjectJsonContent(state), category: 'project-json' }]
 }
 
-export function flushGlobalVariableListDrafts(): void {
-  const state = openPLCStoreBase.getState()
+export function flushGlobalVariableListDrafts(store: OpenPLCStore): void {
+  const state = store.getState()
   for (const list of state.project.data.globalVariableLists ?? []) {
     state.projectActions.reconcileGlobalVariableListText(list.name)
   }
 }
 
-export function buildAllProjectFileContentsPure(): Record<string, string> {
-  flushGlobalVariableListDrafts()
-  const state = openPLCStoreBase.getState()
+export function buildAllProjectFileContentsPure(store: OpenPLCStore): Record<string, string> {
+  flushGlobalVariableListDrafts(store)
+  const state = store.getState()
   const result: Record<string, string> = {}
   for (const spec of iterateProjectFiles(state)) {
     result[spec.path] = spec.content
@@ -262,8 +302,8 @@ export function buildAllProjectFileContentsPure(): Record<string, string> {
 }
 
 /** Like `buildAllProjectFileContentsPure`, but applies the raw-fallback for files unchanged since the last sync. */
-export function buildAllProjectFileContents(): Record<string, string> {
-  const state = openPLCStoreBase.getState()
+export function buildAllProjectFileContents(store: OpenPLCStore): Record<string, string> {
+  const state = store.getState()
   const result: Record<string, string> = {}
   for (const spec of iterateProjectFiles(state)) {
     result[spec.path] = pickContentForSave(spec.path, spec.content, state.versionControl)
@@ -286,8 +326,8 @@ const ENDED_SESSION_NO_RETURN = {
     'Editing sessions are temporary and this one has run out, so nothing further can be saved from this tab. Open the project again from the application you came from to carry on.',
 } as const
 
-function refusedForHavingNoLocation(reason: SaveReason): boolean {
-  if (!openPLCStoreBase.getState().workspace.isEphemeralProject || reason !== 'user') return false
+function refusedForHavingNoLocation(store: OpenPLCStore, reason: SaveReason): boolean {
+  if (!store.getState().workspace.isEphemeralProject || reason !== 'user') return false
   toast({
     title: 'This project has no location yet',
     description: 'It was retrieved from a device. Use Save As to choose where to keep it, then saving works as usual.',
@@ -308,32 +348,50 @@ function canFallBackToSaveAs(result: SaveResult, capabilities: PlatformCapabilit
   return result.reason === 'unreachable' && capabilities.hasLocalFilesystem
 }
 
-async function fallBackToSaveAs(projectPort: ProjectPort, capabilities: PlatformCapabilities): Promise<boolean> {
+async function fallBackToSaveAs(
+  store: OpenPLCStore,
+  projectPort: ProjectPort,
+  capabilities: PlatformCapabilities,
+): Promise<boolean> {
   toast({
     title: 'Autonomy Edge could not be reached',
     description: 'Choose a folder to keep a local copy of the project, so nothing you did is lost.',
     variant: 'warn',
   })
-  const saved = await executeSaveProjectAs(projectPort, capabilities)
+  const saved = await executeSaveProjectAs(store, projectPort, capabilities)
   return saved.success
 }
 
 export async function executeSaveProject(
+  store: OpenPLCStore,
   projectPort: ProjectPort,
   capabilities: PlatformCapabilities,
   reason: SaveReason = 'user',
 ): Promise<{ success: boolean }> {
   // Flush debounced flow write-backs first; a flow that fails validation stays stale and must not count as saved.
-  const staleFlows = flushFlowWriteBacks(openPLCStoreBase.getState)
+  const staleFlows = flushFlowWriteBacks(store.getState)
   // Same for GVLs, which commit on blur only — Ctrl+S with focus still in Monaco never fires one.
-  flushGlobalVariableListDrafts()
-  const state = openPLCStoreBase.getState()
+  flushGlobalVariableListDrafts(store)
+  const state = store.getState()
   if (!state.workspace.canEdit) {
     notifyNoWritePermission('save changes to')
     return { success: false }
   }
 
-  if (refusedForHavingNoLocation(reason)) return { success: false }
+  if (refusedForHavingNoLocation(store, reason)) return { success: false }
+
+  // A partner session can turn the pre-build save off: there every write reaches the partner's save callback. The
+  // flushes above still ran, so the compile sees every edit; only the write (and marking files saved) is skipped.
+  if (reason === 'pre-build' && !state.workspace.autoSaveOnBuild) {
+    if (staleFlows.length > 0) {
+      toast({
+        title: 'Some changes are invalid',
+        description: `The graphical body of ${staleFlows.join(', ')} is invalid. Fix it before building.`,
+        variant: 'fail',
+      })
+    }
+    return { success: staleFlows.length === 0 }
+  }
 
   const { project, pendingDeletions } = state
   const { setEditingState } = state.workspaceActions
@@ -354,6 +412,7 @@ export async function executeSaveProject(
     const serverFiles: RawProjectFile[] = []
     const remoteDeviceFiles: RawProjectFile[] = []
     const dataTypeFiles: RawProjectFile[] = []
+    const hmiFiles: RawProjectFile[] = []
     let projectJson = ''
     // undefined means the iterator didn't yield it: the backend skips the write instead of truncating the on-disk
     // copy to an empty string.
@@ -376,6 +435,9 @@ export async function executeSaveProject(
         case 'data-type':
           dataTypeFiles.push({ relativePath: spec.path, content })
           break
+        case 'hmi':
+          hmiFiles.push({ relativePath: spec.path, content })
+          break
         case 'device-config':
           deviceConfig = content
           break
@@ -394,7 +456,9 @@ export async function executeSaveProject(
     // A path this save writes must never also be in deletions: desktop applies deletions after writes, so this
     // guards real data loss. Compared case-insensitively for macOS/Windows case-only renames.
     const writtenPaths = new Set(
-      [...pouFiles, ...serverFiles, ...remoteDeviceFiles, ...dataTypeFiles].map((f) => f.relativePath.toLowerCase()),
+      [...pouFiles, ...serverFiles, ...remoteDeviceFiles, ...dataTypeFiles, ...hmiFiles].map((f) =>
+        f.relativePath.toLowerCase(),
+      ),
     )
     const deletionsBeforeSave = [...new Set(pendingDeletions)].filter((path) => !writtenPaths.has(path.toLowerCase()))
 
@@ -408,6 +472,7 @@ export async function executeSaveProject(
       serverFiles,
       remoteDeviceFiles,
       dataTypeFiles,
+      hmiFiles,
       deletions: deletionsBeforeSave,
     }
 
@@ -423,6 +488,7 @@ export async function executeSaveProject(
         ...serverFiles.map((f) => ({ path: f.relativePath, content: f.content })),
         ...remoteDeviceFiles.map((f) => ({ path: f.relativePath, content: f.content })),
         ...dataTypeFiles.map((f) => ({ path: f.relativePath, content: f.content })),
+        ...hmiFiles.map((f) => ({ path: f.relativePath, content: f.content })),
       ]
       state.versionControlActions.recordSavedFiles({
         saved: savedRecords,
@@ -436,6 +502,11 @@ export async function executeSaveProject(
       setEditingState(staleFlows.length > 0 ? 'unsaved' : 'saved')
       setAllToSaved()
       markAllSaved(staleFlows)
+      // Vendor-screen tabs revert to cleanState on "Don't save", so it must match what was just written.
+      for (const [name, file] of Object.entries(state.files)) {
+        if (file.type !== 'vendor-screen') continue
+        updateFile({ name, cleanState: serializeVendorScreenSlice(state, vendorScreenOwnedKeysFor(state, name)) })
+      }
 
       // A stale flow keeps `updated` set and its file dirty, so the in-memory edit isn't stranded with no way back.
       for (const flow of state.ladderFlows) {
@@ -474,7 +545,7 @@ export async function executeSaveProject(
         return { success: false }
       }
 
-      resumeSaveAfterEdgeSignIn(() => executeSaveProject(projectPort, capabilities))
+      resumeSaveAfterEdgeSignIn(store, () => executeSaveProject(store, projectPort, capabilities))
       toast({
         title: 'Not saved — your session ended',
         description: 'Sign in again and this save finishes on its own. Everything you typed is still open here.',
@@ -482,7 +553,7 @@ export async function executeSaveProject(
       })
     } else if (canFallBackToSaveAs(res, capabilities)) {
       setEditingState('unsaved')
-      return { success: (await fallBackToSaveAs(projectPort, capabilities)) && staleFlows.length === 0 }
+      return { success: (await fallBackToSaveAs(store, projectPort, capabilities)) && staleFlows.length === 0 }
     } else {
       setEditingState('unsaved')
       toast({
@@ -537,21 +608,22 @@ async function migrateDataTypesToFiles(
 }
 
 export async function executeSaveFile(
+  store: OpenPLCStore,
   fileName: string,
   projectPort: ProjectPort,
   capabilities: PlatformCapabilities,
 ): Promise<{ success: boolean }> {
-  const staleFlows = flushFlowWriteBacks(openPLCStoreBase.getState, fileName)
+  const staleFlows = flushFlowWriteBacks(store.getState, fileName)
   // A GVL rides inside project.json, which this path rewrites, so its buffer is folded in too.
-  flushGlobalVariableListDrafts()
-  const state = openPLCStoreBase.getState()
+  flushGlobalVariableListDrafts(store)
+  const state = store.getState()
   // See executeSaveProject for rationale — same persist gate.
   if (!state.workspace.canEdit) {
     notifyNoWritePermission('save changes to')
     return { success: false }
   }
   // Same again: every caller of this is a person pressing Save.
-  if (refusedForHavingNoLocation('user')) return { success: false }
+  if (refusedForHavingNoLocation(store, 'user')) return { success: false }
   const { project, files } = state
   const { setEditingState } = state.workspaceActions
   const { updateFile, checkIfAllFilesAreSaved } = state.fileActions
@@ -583,7 +655,7 @@ export async function executeSaveFile(
         return { success: false }
       }
 
-      resumeSaveAfterEdgeSignIn(() => executeSaveFile(fileName, projectPort, capabilities), {
+      resumeSaveAfterEdgeSignIn(store, () => executeSaveFile(store, fileName, projectPort, capabilities), {
         scope: 'file',
         fileName,
       })
@@ -597,7 +669,7 @@ export async function executeSaveFile(
 
     // One file of a cloud project cannot be kept on its own; the whole project is.
     if (canFallBackToSaveAs(result, capabilities)) {
-      return { success: await fallBackToSaveAs(projectPort, capabilities) }
+      return { success: await fallBackToSaveAs(store, projectPort, capabilities) }
     }
 
     toast({ title: 'Error saving file', description: result.error ?? 'Save failed', variant: 'fail' })
@@ -694,6 +766,13 @@ export async function executeSaveFile(
         const res = await projectPort.saveFile(joinPath(projectPath, 'datatypes', `${fileName}.dt`), spec.content)
         if (!res.success) return failedWrite(res)
       }
+    } else if (file.type === 'hmi-screen' || file.type === 'hmi-widget' || file.type === 'hmi-settings') {
+      const found = file.type === 'hmi-settings' || specs.some((s) => s.path !== HMI_SETTINGS_PATH)
+      if (!found || specs.length === 0) return fail(`"${fileName}" not found.`)
+      for (const spec of specs) {
+        const res = await projectPort.saveFile(joinPath(projectPath, spec.path), spec.content)
+        if (!res.success) return failedWrite(res)
+      }
     } else {
       // resource: lives in project.json (legacy whole-file write)
       const spec = specs[0]
@@ -721,6 +800,11 @@ export async function executeSaveFile(
       const ownedKeys = vendorScreenOwnedKeysFor(state, fileName)
       const cleanState = serializeVendorScreenSlice(state, ownedKeys)
       updateFile({ name: fileName, saved: true, isNew: false, cleanState })
+      // Linked tabs own the same keys, which this save just wrote.
+      for (const name of linkedScreenNames(boardScreens(state), fileName)) {
+        if (name === fileName || state.fileActions.getFile({ name }).file?.type !== 'vendor-screen') continue
+        updateFile({ name, saved: true, isNew: false, cleanState })
+      }
     } else if (file.type === 'library-manifest') {
       const cleanState = state.project.data.libraryManifest ?? ''
       updateFile({ name: fileName, saved: true, isNew: false, cleanState })
@@ -758,10 +842,11 @@ export async function executeSaveFile(
 }
 
 export async function executeSaveActiveFile(
+  store: OpenPLCStore,
   projectPort: ProjectPort,
   capabilities: PlatformCapabilities,
 ): Promise<{ success: boolean }> {
-  const state = openPLCStoreBase.getState()
+  const state = store.getState()
 
   // The start screen is `path === ''` (see App.tsx). Ctrl+S there is a stray
   // keystroke rather than a save that failed, so it says nothing.
@@ -780,11 +865,15 @@ export async function executeSaveActiveFile(
     return { success: false }
   }
 
-  return executeSaveFile(editor.meta.name, projectPort, capabilities)
+  return executeSaveFile(store, editor.meta.name, projectPort, capabilities)
 }
 
-export async function reloadPouFromDisk(pouName: string, projectPort: ProjectPort): Promise<{ success: boolean }> {
-  const state = openPLCStoreBase.getState()
+export async function reloadPouFromDisk(
+  store: OpenPLCStore,
+  pouName: string,
+  projectPort: ProjectPort,
+): Promise<{ success: boolean }> {
+  const state = store.getState()
   const pou = state.project.data.pous.find((p) => p.name === pouName)
   if (!pou) return { success: false }
 
@@ -839,7 +928,7 @@ export async function reloadPouFromDisk(pouName: string, projectPort: ProjectPor
     }
 
     // Reclassify variables with full project context (same as handleOpenProjectResponse).
-    const freshState = openPLCStoreBase.getState()
+    const freshState = store.getState()
     const freshPou = freshState.project.data.pous.find((p) => p.name === pouName)
     if (freshPou) {
       const vars = freshPou.interface?.variables ?? []
@@ -879,18 +968,18 @@ export async function reloadPouFromDisk(pouName: string, projectPort: ProjectPor
       }
 
       if (language === 'ld') {
-        const pouFlows = openPLCStoreBase.getState().ladderFlows.filter((f) => f.name === pouName)
+        const pouFlows = store.getState().ladderFlows.filter((f) => f.name === pouName)
         if (pouFlows.length > 0) {
-          syncNodesWithVariables(reparsedVars, pouFlows, openPLCStoreBase.getState().ladderFlowActions.updateNodes)
+          syncNodesWithVariables(reparsedVars, pouFlows, store.getState().ladderFlowActions.updateNodes)
         }
         // Reset flow updated flag (syncNodesWithVariables triggers updateNodes which sets updated=true).
-        openPLCStoreBase.getState().ladderFlowActions.setFlowUpdated({ editorName: pouName, updated: false })
+        store.getState().ladderFlowActions.setFlowUpdated({ editorName: pouName, updated: false })
       } else if (language === 'fbd') {
-        const pouFlows = openPLCStoreBase.getState().fbdFlows.filter((f) => f.name === pouName)
+        const pouFlows = store.getState().fbdFlows.filter((f) => f.name === pouName)
         if (pouFlows.length > 0) {
-          syncNodesWithVariablesFBD(reparsedVars, pouFlows, openPLCStoreBase.getState().fbdFlowActions.updateNodes)
+          syncNodesWithVariablesFBD(reparsedVars, pouFlows, store.getState().fbdFlowActions.updateNodes)
         }
-        openPLCStoreBase.getState().fbdFlowActions.setFlowUpdated({ editorName: pouName, updated: false })
+        store.getState().fbdFlowActions.setFlowUpdated({ editorName: pouName, updated: false })
       }
     }
 
@@ -900,8 +989,12 @@ export async function reloadPouFromDisk(pouName: string, projectPort: ProjectPor
   }
 }
 
-export async function reloadDataTypeFromDisk(name: string, projectPort: ProjectPort): Promise<{ success: boolean }> {
-  const state = openPLCStoreBase.getState()
+export async function reloadDataTypeFromDisk(
+  store: OpenPLCStore,
+  name: string,
+  projectPort: ProjectPort,
+): Promise<{ success: boolean }> {
+  const state = store.getState()
   const dt = state.project.data.dataTypes.find((d) => d.name === name)
   if (!dt) return { success: false }
 
@@ -924,7 +1017,7 @@ export async function reloadDataTypeFromDisk(name: string, projectPort: ProjectP
 async function saveLibraryManagerOnly(
   projectPath: string,
   projectPort: ProjectPort,
-  state: ReturnType<typeof openPLCStoreBase.getState>,
+  state: RootState,
 ): Promise<{ success: boolean; error?: string }> {
   const fullPath = joinPath(projectPath, 'project.json')
   const refs = state.project.data.libraries ?? []
@@ -957,28 +1050,23 @@ async function saveLibraryManagerOnly(
   return projectPort.saveFile(fullPath, JSON.stringify(onDisk, null, 2))
 }
 
-function vendorScreenOwnedKeysFor(state: ReturnType<typeof openPLCStoreBase.getState>, screenName: string): string[] {
+function boardScreens(state: RootState): Record<string, unknown> | undefined {
   const boardId = state.deviceDefinitions.configuration.deviceBoard
-  const boardInfo = state.deviceAvailableOptions.availableBoards.get(boardId)
-  const screen = boardInfo?.vpp?.screens?.[screenName]
-  return collectScreenPersistenceKeys(screen)
+  return state.deviceAvailableOptions.availableBoards.get(boardId)?.vpp?.screens
 }
 
-function serializeVendorScreenSlice(state: ReturnType<typeof openPLCStoreBase.getState>, ownedKeys: string[]): string {
-  const vendorScreenData = state.deviceDefinitions.configuration.vendorScreenData ?? {}
-  const slice: Record<string, unknown> = {}
-  for (const k of [...ownedKeys].sort()) {
-    if (Object.prototype.hasOwnProperty.call(vendorScreenData, k)) {
-      slice[k] = vendorScreenData[k]
-    }
-  }
-  return JSON.stringify(slice)
+function vendorScreenOwnedKeysFor(state: RootState, screenName: string): string[] {
+  return collectLinkedScreenKeys(boardScreens(state), screenName)
+}
+
+function serializeVendorScreenSlice(state: RootState, ownedKeys: string[]): string {
+  return serializeOwnedSlice(state.deviceDefinitions.configuration.vendorScreenData, ownedKeys)
 }
 
 async function saveVendorScreenOnly(
   projectPath: string,
   projectPort: ProjectPort,
-  state: ReturnType<typeof openPLCStoreBase.getState>,
+  state: RootState,
   screenName: string,
 ): Promise<{ success: boolean; error?: string }> {
   const fullPath = joinPath(projectPath, 'devices/configuration.json')
@@ -1030,8 +1118,8 @@ async function saveVendorScreenOnly(
   return projectPort.saveFile(fullPath, JSON.stringify(onDisk, null, 2))
 }
 
-function reloadLibraryManifestFromCleanState(fileName: string): { success: boolean } {
-  const state = openPLCStoreBase.getState()
+function reloadLibraryManifestFromCleanState(store: OpenPLCStore, fileName: string): { success: boolean } {
+  const state = store.getState()
   const file = state.fileActions.getFile({ name: fileName }).file
   if (!file || file.type !== 'library-manifest') return { success: false }
   const cleanState = typeof file.cleanState === 'string' ? file.cleanState : ''
@@ -1040,8 +1128,8 @@ function reloadLibraryManifestFromCleanState(fileName: string): { success: boole
   return { success: true }
 }
 
-function reloadVendorScreenFromCleanState(fileName: string): { success: boolean } {
-  const state = openPLCStoreBase.getState()
+function reloadVendorScreenFromCleanState(store: OpenPLCStore, fileName: string): { success: boolean } {
+  const state = store.getState()
   const file = state.fileActions.getFile({ name: fileName }).file
   if (!file || file.type !== 'vendor-screen') return { success: false }
   const cleanState = typeof file.cleanState === 'string' ? file.cleanState : '{}'
@@ -1060,8 +1148,8 @@ function reloadVendorScreenFromCleanState(fileName: string): { success: boolean 
   }
 }
 
-function reloadLibraryManagerFromCleanState(fileName: string): { success: boolean } {
-  const state = openPLCStoreBase.getState()
+function reloadLibraryManagerFromCleanState(store: OpenPLCStore, fileName: string): { success: boolean } {
+  const state = store.getState()
   const file = state.fileActions.getFile({ name: fileName }).file
   if (!file || file.type !== 'library-manager') return { success: false }
   const cleanState = typeof file.cleanState === 'string' ? file.cleanState : '[]'
@@ -1087,24 +1175,53 @@ function reloadLibraryManagerFromCleanState(fileName: string): { success: boolea
   }
 }
 
-export async function reloadFileFromDisk(fileName: string, projectPort: ProjectPort): Promise<{ success: boolean }> {
-  const state = openPLCStoreBase.getState()
+export async function reloadFileFromDisk(
+  store: OpenPLCStore,
+  fileName: string,
+  projectPort: ProjectPort,
+): Promise<{ success: boolean }> {
+  const state = store.getState()
   const file = state.fileActions.getFile({ name: fileName }).file
   if (!file) {
     // File entry vanished — nothing to revert; treat as success so the modal still closes the tab.
     return { success: true }
   }
   if (file.type === 'library-manager') {
-    return reloadLibraryManagerFromCleanState(fileName)
+    return reloadLibraryManagerFromCleanState(store, fileName)
   }
   if (file.type === 'vendor-screen') {
-    return reloadVendorScreenFromCleanState(fileName)
+    return reloadVendorScreenFromCleanState(store, fileName)
   }
   if (file.type === 'library-manifest') {
-    return reloadLibraryManifestFromCleanState(fileName)
+    return reloadLibraryManifestFromCleanState(store, fileName)
   }
   if (file.type === 'data-type') {
-    return reloadDataTypeFromDisk(fileName, projectPort)
+    return reloadDataTypeFromDisk(store, fileName, projectPort)
   }
-  return reloadPouFromDisk(fileName, projectPort)
+  if (file.type === 'hmi-screen' || file.type === 'hmi-widget' || file.type === 'hmi-settings') {
+    return reloadHmiFromDisk(store, file.type, fileName, projectPort)
+  }
+  return reloadPouFromDisk(store, fileName, projectPort)
+}
+
+/** Restores a screen, widget block or HMI Settings to its file on disk. */
+export async function reloadHmiFromDisk(
+  store: OpenPLCStore,
+  type: 'hmi-screen' | 'hmi-widget' | 'hmi-settings',
+  name: string,
+  projectPort: ProjectPort,
+): Promise<{ success: boolean }> {
+  const state = store.getState()
+  const relativePath =
+    type === 'hmi-screen' ? hmiScreenPath(name) : type === 'hmi-widget' ? hmiWidgetPath(name) : HMI_SETTINGS_PATH
+  const result = await projectPort.readFileContent(joinPath(state.project.meta.path, relativePath))
+  if (!result.success || typeof result.content !== 'string') return { success: false }
+  if (type !== 'hmi-settings') {
+    state.projectActions.updateHmiSource(type === 'hmi-screen' ? 'screen' : 'widget', name, result.content)
+    return { success: true }
+  }
+  const read = readHmiFiles([{ relativePath, content: result.content }]).hmi
+  if (!read) return { success: false }
+  if (read.unparsedSettings === undefined) state.projectActions.updateHmiSettings(read.settings)
+  return { success: read.unparsedSettings === undefined }
 }

@@ -5,7 +5,7 @@ import type { PLCGlobalVariable, PLCVariable } from '../../../../middleware/shar
 import { MinusIcon } from '../../../assets/icons/interface/Minus'
 import { PlusIcon } from '../../../assets/icons/interface/Plus'
 import { StickArrowIcon } from '../../../assets/icons/interface/StickArrow'
-import { useOpenPLCStore } from '../../../store'
+import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../store'
 import type { GlobalVariablesTableType } from '../../../store/slices/editor'
 import { validateVariableSet } from '../../../store/slices/project/validation/variables'
 import { newGlobalNameCollision } from '../../../store/slices/shared/name-collision'
@@ -20,6 +20,7 @@ import { Modal, ModalContent, ModalTitle } from '../../_molecules/modal'
 import { VariablesCodeEditor } from '../variables-code-editor'
 
 const GlobalVariablesEditor = () => {
+  const store = useOpenPLCStoreApi()
   const ROWS_NOT_SELECTED = -1
   const {
     editor,
@@ -362,7 +363,7 @@ const GlobalVariablesEditor = () => {
       // The text is where a global gets a new name, so the namespace gate sits
       // here; the setter below also serves undo, which must never be refused.
       const collision = newGlobalNameCollision(
-        useOpenPLCStore.getState(),
+        store.getState(),
         newVariables.map((variable) => variable.name),
       )
       if (collision) {
@@ -397,7 +398,7 @@ const GlobalVariablesEditor = () => {
 
   return (
     <div ref={containerRef} aria-label='Variables editor container' className='flex  w-full flex-col gap-4'>
-      <div aria-label='Variables editor actions' className='relative flex h-8 w-full min-w-[1035px]'>
+      <div aria-label='Variables editor actions' className='relative flex h-8 w-full'>
         <div aria-label='Variables editor table actions container' className='flex h-full w-full justify-between'>
           <span className='select-none'>Global Variables</span>
 

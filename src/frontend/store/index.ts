@@ -1,9 +1,7 @@
-import { createSelectorHooks } from 'auto-zustand-selectors-hook'
 import { enableMapSet } from 'immer'
-import { create } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
+import { createStore } from 'zustand/vanilla'
 
-// Enable Immer's MapSet plugin for Map/Set support in store state
 enableMapSet()
 
 import type { AIFeatureConfig } from '../../middleware/shared/ports/types'
@@ -21,6 +19,8 @@ import type { FileSlice } from './slices/file'
 import { createFileSlice } from './slices/file'
 import type { HistorySlice } from './slices/history'
 import { createHistorySlice } from './slices/history'
+import type { HmiDesignerSlice } from './slices/hmi-designer'
+import { createHmiDesignerSlice } from './slices/hmi-designer'
 import type { LadderFlowSlice } from './slices/ladder'
 import { createLadderFlowSlice } from './slices/ladder'
 import type { LibrarySlice } from './slices/library'
@@ -33,6 +33,8 @@ import type { ProjectSlice } from './slices/project'
 import { createProjectSlice } from './slices/project'
 import type { ReadmeSlice } from './slices/readme'
 import { createReadmeSlice } from './slices/readme'
+import type { RuntimeProvisioningSlice } from './slices/runtime-provisioning'
+import { createRuntimeProvisioningSlice } from './slices/runtime-provisioning'
 import type { SearchSlice } from './slices/search'
 import { createSearchSlice } from './slices/search'
 import type { SharedSlice } from './slices/shared'
@@ -53,12 +55,14 @@ export type RootState = AISlice &
   FBDFlowSlice &
   FileSlice &
   HistorySlice &
+  HmiDesignerSlice &
   LadderFlowSlice &
   LibrarySlice &
   ModalSlice &
   PrintSlice &
   ProjectSlice &
   ReadmeSlice &
+  RuntimeProvisioningSlice &
   SearchSlice &
   SharedSlice &
   TabsSlice &
@@ -76,8 +80,8 @@ export interface StoreConfig {
 }
 
 export function createOpenPLCStore(config: StoreConfig = {}) {
-  return create(
-    subscribeWithSelector<RootState>((...a) => ({
+  return createStore<RootState>()(
+    subscribeWithSelector((...a) => ({
       ...createAISliceFactory(config.ai)(...a),
       ...createConsoleSlice(...a),
       ...createDeviceSlice(...a),
@@ -85,12 +89,14 @@ export function createOpenPLCStore(config: StoreConfig = {}) {
       ...createFBDFlowSlice(...a),
       ...createFileSlice(...a),
       ...createHistorySlice(...a),
+      ...createHmiDesignerSlice(...a),
       ...createLadderFlowSlice(...a),
       ...createLibrarySlice(...a),
       ...createModalSlice(...a),
       ...createPrintSlice(...a),
       ...createProjectSlice(...a),
       ...createReadmeSlice(...a),
+      ...createRuntimeProvisioningSlice(...a),
       ...createSearchSlice(...a),
       ...createSharedSlice(...a),
       ...createTabsSlice(...a),
@@ -101,5 +107,6 @@ export function createOpenPLCStore(config: StoreConfig = {}) {
   )
 }
 
-export const openPLCStoreBase = createOpenPLCStore()
-export const useOpenPLCStore = createSelectorHooks(openPLCStoreBase)
+export type OpenPLCStore = ReturnType<typeof createOpenPLCStore>
+
+export { OpenPLCStoreProvider, useOpenPLCStore, useOpenPLCStoreApi } from './context'

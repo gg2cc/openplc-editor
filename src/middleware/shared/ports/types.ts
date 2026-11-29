@@ -1,4 +1,5 @@
 import type { VppPackagePin } from '../../../backend/shared/types/PLC/devices/configuration'
+import type { ProjectHmi } from '../utils/hmi/project-files'
 import type { ConfiguredEtherCATDevice } from './esi-types'
 
 /** Default `T` is `unknown`, not `void`: TS 5.5+ collapses `{ success: true } & void` to `never`. */
@@ -641,6 +642,10 @@ export interface PLCProjectData {
     global?: string[]
     pous?: Record<string, string[]>
   }
+  /** Project-scope opaque data a VPP screen owns under its (packageId, screenId) key. */
+  vppExtensions?: Record<string, Record<string, unknown>>
+  /** Absent when the project has no `hmi/` folder. */
+  hmi?: ProjectHmi
 }
 
 /** Alias used by Monaco completion providers */
@@ -696,6 +701,10 @@ export interface ProjectCapabilities {
   /** Show the runtime-connection status and Start/Stop controls. */
   hasRuntimeControls: boolean
   hasLibraryManifest: boolean
+  /** Show the HMI branch and the + menu's HMI Screen and HMI Widget entries. */
+  hasHmi: boolean
+  /** Author HMI widget blocks: a library project builds them into its archive. */
+  hasHmiWidgets: boolean
 }
 
 export function projectCapabilities(
@@ -716,6 +725,8 @@ export function projectCapabilities(
       hasDebugger: false,
       hasRuntimeControls: false,
       hasLibraryManifest: true,
+      hasHmi: false,
+      hasHmiWidgets: true,
     }
   }
   return {
@@ -732,6 +743,8 @@ export function projectCapabilities(
     hasDebugger: true,
     hasRuntimeControls: true,
     hasLibraryManifest: false,
+    hasHmi: true,
+    hasHmiWidgets: true,
   }
 }
 
@@ -777,6 +790,7 @@ export interface BoardInfo {
     defaultAout?: string[]
     defaultDin?: string[]
     defaultDout?: string[]
+    pull?: PinPullSpec
   }
   /** When absent, the resolver in backend/shared infers capabilities from the legacy `compiler` field. */
   capabilities?: Partial<TargetCapabilities>
@@ -798,6 +812,10 @@ export interface VppModuleDefinition {
   name: string
   /** Used by module-discovery to match a detected device. Modules with no hwId can only be added manually. */
   hwId?: string
+  /** Vendor type id the configurator reports for this module; matched by exact string. */
+  typeId?: string
+  /** Bytes this module occupies in the device's input and output process images. */
+  processImage?: { inputBytes: number; outputBytes: number }
   /** True for an always-present part of the device hardware (e.g. Arduino Opta's built-in I/O). Auto-placed and locked in slot 1. */
   fixed?: boolean
   image?: string
@@ -836,12 +854,19 @@ export interface VppMetadata {
   packagePath: string
   screens: Record<string, unknown>
   hidesNativeScreens?: NativeScreenId[]
+  /** Runtime plugin name from the device's `hal.configTemplate`; absent when the device has no valid one. */
+  pluginName?: string
   moduleSystem: {
     enabled: boolean
     maxSlots: number
+    /** The device can report its installed modules on request. */
+    discoverySupported?: boolean
     modules: VppModuleDefinition[]
   } | null
 }
+
+/** `user`: a runtime licence for the hardware; `vpp`: a valid licence of the package; `vendor`: always licensed. */
+export type RuntimeLicenseMode = 'user' | 'vpp' | 'vendor'
 
 export interface PackageManifest {
   formatVersion: string
@@ -860,6 +885,8 @@ export interface PackageManifest {
     minEditorVersion?: string
     /** Oldest runtime this package works with. Checked at compile time, since the target device is unknown at install time. */
     minRuntimeVersion?: string
+    /** Who licenses the OpenPLC Runtime on this package's targets. Absent on packages built before the field existed. */
+    runtimeLicense?: RuntimeLicenseMode
   }
   devices: Array<{
     id: string
@@ -893,6 +920,10 @@ export interface PackageManifest {
       provisioning?: string
       pluginEntry?: string
       configTemplate?: string
+      /** Shape of the generated plugin config. Absent → "slots". */
+      pluginConfigFormat?: 'slots' | 'io-ranges'
+      /** Sibling configs `conf/<plugin_name>.<file>.json` generated from custom screen buckets; validated when packed. */
+      screenConfigs?: ReadonlyArray<{ storageId: string; format: string; file: string }>
       requirements?: string
       source?: string
       /** Prebuilt arduino-hal library directory, linked via --library alongside `hal.source`. */
@@ -917,6 +948,7 @@ export interface PackageManifest {
         defaultDout?: string[]
         defaultAin?: string[]
         defaultAout?: string[]
+        pull?: PinPullSpec
       }
     }
     screens?: Record<string, string>
@@ -956,6 +988,33 @@ export interface InstalledPackage {
   devices: string[]
 }
 
+/** An archive arduino-cli is downloading, with sizes as it prints them. */
+export interface PackageDownloadProgress {
+  /** The archive, e.g. `arduino:avr-gcc@7.3.0-atmel3.6.1-arduino5`. */
+  item: string
+  /** Bytes so far and total, e.g. `12.34 MiB`. */
+  done: string
+  total: string
+  percent: number
+}
+
+/** Progress of a board package's dependency installation or removal (cores and libraries). */
+export interface PackageInstallProgress {
+  /** 1-based position of the running step; 0 while waiting. */
+  step: number
+  total: number
+  label: string
+  download?: PackageDownloadProgress
+  /** Set while an uninstall removes the package's cores and libraries, which cannot be cancelled. */
+  removing?: boolean
+}
+
+/** A console message from the startup dependency check, kept until a console can show it. */
+export interface StartupNotice {
+  level: 'info' | 'warning'
+  message: string
+}
+
 export interface ImportResult {
   success: boolean
   canceled?: boolean
@@ -963,6 +1022,8 @@ export interface ImportResult {
   packageName?: string
   devices?: string[]
   error?: string
+  /** Reinstall only: how many cores and libraries were installed. */
+  installed?: number
 }
 
 export interface RemoteVersionEntry {
@@ -1031,12 +1092,31 @@ export interface SerialPort {
 
 export type PinType = 'digitalInput' | 'digitalOutput' | 'analogInput' | 'analogOutput'
 
+export type PinPullMode = 'none' | 'up' | 'down'
+
 export interface DevicePin {
   pin: string
   pinType: PinType
   address: string
   /** Participates in the alias registry. Used to be `name`; legacy projects auto-upgrade on load. */
   alias?: string
+  /** Digital inputs only, and only when the board declares `pins.pull`. Absent → the board's default for the pin. */
+  pull?: PinPullMode
+}
+
+export interface PinPullOverride {
+  /** Shown read-only; takes precedence over `options`. */
+  fixed?: PinPullMode
+  options?: PinPullMode[]
+  default?: PinPullMode
+}
+
+/** VPP `defaults.pins.pull`: its presence turns on the Pull column of the pin table. */
+export interface PinPullSpec {
+  options: PinPullMode[]
+  default?: PinPullMode
+  /** Keyed by the pin name as written in the pin table (`"34"`, `"D0"`). */
+  pins?: Record<string, PinPullOverride>
 }
 
 /** Mirrors the runtime's own bounds (`webserver/retain_config.py`). */
@@ -1052,6 +1132,13 @@ export interface PersistentStorageSettings {
   path: string
   /** Commit period in seconds. The runtime rejects an out-of-range value at install time. */
   flushSeconds: number
+}
+
+/** The vPLC a project targets, as `devices/configuration.json` records it. */
+export interface ProjectTargetDevice {
+  orchestratorId: string
+  deviceId: string
+  deviceName: string
 }
 
 export interface DeviceConfiguration {
@@ -1080,6 +1167,8 @@ export interface DeviceConfiguration {
    * absent simply means there is nothing to compare.
    */
   vppPackagePinsByBoard?: Record<string, VppPackagePin>
+  /** The vPLC this project targets on web; reopening the project selects it again when it is still listed. */
+  targetDevice?: ProjectTargetDevice
 }
 
 export type PlcStatus = 'INIT' | 'RUNNING' | 'STOPPED' | 'ERROR' | 'EMPTY' | 'TRANSITIONING' | 'UNKNOWN'

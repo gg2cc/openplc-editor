@@ -1,21 +1,15 @@
 /**
  * CompilerPort — Abstracts the PLC compilation pipeline.
  *
- * Editor adapter: Delegates to main process via IPC (local tools: STruC++, arduino-cli).
- * Web adapter:    Delegates to remote API at compile.getedge.me (callGenerateSt, callCompileSt, etc.).
+ * Editor adapter: Delegates to main process via IPC (local tools: STruC++, arduino-cli, the WebAssembly toolchain).
+ * Web adapter:    Runs the shared pipeline in the browser (the WebAssembly toolchain for the simulator, WebRTC
+ *                 for Runtime v4 uploads).
  *
  * The UI only knows "compile this project" and receives progress events.
- * The adapter decides whether to call local binaries or remote HTTP endpoints.
  *
  * ## Editor IPC methods replaced:
  *   - window.bridge.runCompileProgram()
  *   - window.bridge.runDebugCompilation()
- *   - window.bridge.exportProjectXml()
- *   - window.bridge.createBuildDirectory()
- *   - window.bridge.createXmlFileToBuild()
- *   - window.bridge.compileRequest()
- *   - window.bridge.generateCFilesRequest()
- *   - window.bridge.setupCompilerEnvironment()
  *
  * ## Web service methods replaced:
  *   - callGenerateSt()
@@ -31,9 +25,9 @@ import type {
   CompileResult,
   DebugCompileResult,
   PLCProjectData,
-  Result,
   Unsubscribe,
 } from './types'
+import type { WasmCompileRequest, WasmCompileResult } from './wasm-toolchain-types'
 
 export interface CompileProgramArgs {
   projectData: PLCProjectData
@@ -60,12 +54,6 @@ export interface DebugCompileArgs {
   projectPath: string
 }
 
-export interface ExportXmlArgs {
-  projectData: PLCProjectData
-  projectPath: string
-  format: 'old-editor' | 'codesys'
-}
-
 /**
  * Inputs for a library build.  The backend reads `library.json` from
  * the project root fresh on each invocation (the manifest tab's
@@ -81,7 +69,7 @@ export interface CompileLibraryArgs {
 
 export interface CompilerPort {
   /**
-   * Run the full compilation pipeline (XML -> ST -> C -> binary).
+   * Run the full compilation pipeline (project IR -> ST -> strucpp -> binary).
    * Emits progress events for UI feedback.
    */
   compileProgram(args: CompileProgramArgs, onProgress: (event: CompileProgressEvent) => void): Promise<CompileResult>
@@ -94,13 +82,6 @@ export interface CompilerPort {
     args: DebugCompileArgs,
     onProgress: (event: CompileProgressEvent) => void,
   ): Promise<DebugCompileResult>
-
-  /**
-   * Export the project as IEC 61131-3 XML.
-   * Editor: writes XML file to disk.
-   * Web: returns XML string (or triggers download).
-   */
-  exportProjectXml(args: ExportXmlArgs): Promise<Result<{ message: string }>>
 
   /**
    * Build a `.stlib` archive from a Library Project on disk.
@@ -124,6 +105,12 @@ export interface CompilerPort {
     args: CompileLibraryArgs,
     onProgress: (event: CompileProgressEvent) => void,
   ): Promise<CompileLibraryResult>
+
+  /**
+   * Compile C and C++ sources to one WebAssembly module with the toolchain loaded at editor start. Objects of
+   * unchanged sources are reused within the session. Compiler output comes back in `diagnostics`.
+   */
+  compileToWasm(request: WasmCompileRequest): Promise<WasmCompileResult>
 
   /**
    * Subscribe to compilation output logs (stdout/stderr streaming).

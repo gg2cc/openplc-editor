@@ -17,7 +17,7 @@
  * are stubbed since they spawn subprocesses we can't run in CI.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -131,8 +131,6 @@ describe('createEditorCompilerPlatformPort', () => {
     return {
       handleCompileArduinoProgram: jest.fn(),
       handleUploadProgram: jest.fn(),
-      handleCoreInstallation: jest.fn(),
-      handleLibraryInstallation: jest.fn(),
       handleVendorPluginPackaging: jest.fn(),
       ...overrides,
     } as unknown as EditorCompilerHandlers
@@ -141,6 +139,7 @@ describe('createEditorCompilerPlatformPort', () => {
   function makeContext(overrides?: Partial<EditorCompilerPlatformPortContext>): EditorCompilerPlatformPortContext {
     return {
       normalizedProjectPath: '/tmp/project',
+      hmiSourcesPath: '/tmp/resources/sources/hmi',
       compilationPath: '/tmp/project/build/Arduino Mega',
       sourceTargetFolderPath: '/tmp/project/build/Arduino Mega/src',
       boardTarget: 'Arduino Mega',
@@ -152,6 +151,7 @@ describe('createEditorCompilerPlatformPort', () => {
         makeRuntimeApiUpload: jest.fn(),
       },
       compressSourceFolder: jest.fn(),
+      wasmCompileService: { compile: jest.fn() },
       pollTimeoutMs: 1000,
       pollIntervalMs: 10,
       startTimeoutMs: 1000,
@@ -169,85 +169,73 @@ describe('createEditorCompilerPlatformPort', () => {
     expect(md5).toBe('5eb63bbbe01eeed093cb22bb8f5acdc3')
   })
 
-  // ---- installArduinoCore / installArduinoLib ----------------------------
+  it('compileToWasm writes the request text files to the build folder, then compiles with the service', async () => {
+    const result = {
+      ok: true as const,
+      wasm: new Uint8Array([0, 97, 115, 109]),
+      stats: { units: 1, cached: 0 },
+      diagnostics: [],
+    }
+    const compile = jest.fn().mockResolvedValue(result)
+    const compilationPath = mkdtempSync(join(tmpdir(), 'wasm-build-'))
+    try {
+      const port = createEditorCompilerPlatformPort(
+        makeHandlers(),
+        makeContext({ compilationPath, wasmCompileService: { compile } }),
+      )
+      const request = {
+        files: { 'src/debug-map.json': '{"md5":"x"}', 'src/blob.bin': new Uint8Array([1]) },
+        units: [{ source: 'src/a.cpp', language: 'c++' as const }],
+      }
+      const log = jest.fn()
 
-  it('installArduinoCore forwards to handler and returns ok:true on resolve', async () => {
-    const handleCoreInstallation = jest.fn(async () => undefined)
-    const port = createEditorCompilerPlatformPort(makeHandlers({ handleCoreInstallation }), makeContext())
-    const result = await port.installArduinoCore({ coreId: 'arduino:avr' }, () => undefined)
-    expect(handleCoreInstallation).toHaveBeenCalledTimes(1)
-    expect(result).toEqual({ ok: true })
+      await expect(port.compileToWasm(request, log)).resolves.toBe(result)
+      expect(compile).toHaveBeenCalledWith(request, log)
+      expect(readFileSync(join(compilationPath, 'src', 'debug-map.json'), 'utf-8')).toBe('{"md5":"x"}')
+      expect(existsSync(join(compilationPath, 'src', 'blob.bin'))).toBe(false)
+    } finally {
+      rmSync(compilationPath, { recursive: true, force: true })
+    }
   })
 
-  it('installArduinoCore returns ok:false when the handler throws', async () => {
-    const handleCoreInstallation = jest.fn(async () => {
-      throw new Error('core install failed')
-    })
-    const log = jest.fn()
-    const port = createEditorCompilerPlatformPort(makeHandlers({ handleCoreInstallation }), makeContext())
-    const result = await port.installArduinoCore({ coreId: 'arduino:avr' }, log)
-    expect(result.ok).toBe(false)
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('core install failed'), 'error')
+  it('compileWasmModule compiles with the service and leaves the build folder alone', async () => {
+    const result = {
+      ok: true as const,
+      wasm: new Uint8Array([0, 97, 115, 109]),
+      stats: { units: 1, cached: 0 },
+      diagnostics: [],
+    }
+    const compile = jest.fn().mockResolvedValue(result)
+    const compilationPath = mkdtempSync(join(tmpdir(), 'wasm-module-'))
+    try {
+      const port = createEditorCompilerPlatformPort(
+        makeHandlers(),
+        makeContext({ compilationPath, wasmCompileService: { compile } }),
+      )
+      const request = { files: { 'client/a.c': 'int a;' }, units: [{ source: 'client/a.c', language: 'c' as const }] }
+      const log = jest.fn()
+      await expect(port.compileWasmModule(request, log)).resolves.toBe(result)
+      expect(compile).toHaveBeenCalledWith(request, log)
+      expect(existsSync(join(compilationPath, 'src'))).toBe(false)
+    } finally {
+      rmSync(compilationPath, { recursive: true, force: true })
+    }
   })
 
-  it('installArduinoLib forwards extraLibraries to handler and returns ok:true', async () => {
-    const handleLibraryInstallation = jest.fn(async () => undefined)
-    const port = createEditorCompilerPlatformPort(makeHandlers({ handleLibraryInstallation }), makeContext())
-    const result = await port.installArduinoLib(
-      { libId: '', extraLibraries: ['Arduino_Opta_Blueprint', 'P1AM'] },
-      () => undefined,
-    )
-    expect(handleLibraryInstallation).toHaveBeenCalledTimes(1)
-    // The per-board library list is the first argument; the output
-    // callback follows, then the git-installed third-party list.
-    // Asserting the exact list catches accidental drops in plumbing
-    // between port → handler.
-    expect(handleLibraryInstallation).toHaveBeenCalledWith(['Arduino_Opta_Blueprint', 'P1AM'], expect.any(Function), [])
-    expect(result).toEqual({ ok: true })
-  })
-
-  it('installArduinoLib defaults extraLibraries to [] when the caller omits it', async () => {
-    const handleLibraryInstallation = jest.fn(async () => undefined)
-    const port = createEditorCompilerPlatformPort(makeHandlers({ handleLibraryInstallation }), makeContext())
-    await port.installArduinoLib({ libId: '' }, () => undefined)
-    expect(handleLibraryInstallation).toHaveBeenCalledWith([], expect.any(Function), [])
-  })
-
-  it('installArduinoLib forwards third-party libraries as a separate list', async () => {
-    // Index-installed and git-installed libraries travel separately all the way
-    // down, because they are installed by different arduino-cli invocations:
-    // `lib install <name>` versus `lib install --git-url`.
-    const handleLibraryInstallation = jest.fn(async () => undefined)
-    const port = createEditorCompilerPlatformPort(makeHandlers({ handleLibraryInstallation }), makeContext())
-    await port.installArduinoLib(
-      {
-        libId: '',
-        extraLibraries: ['P1AM'],
-        thirdPartyLibraries: [
-          { name: 'open62541', gitUrl: 'https://example.invalid/open62541.git', reason: 'OPC-UA server' },
-        ],
-      },
-      () => undefined,
-    )
-    expect(handleLibraryInstallation).toHaveBeenCalledWith(['P1AM'], expect.any(Function), [
-      { name: 'open62541', gitUrl: 'https://example.invalid/open62541.git', reason: 'OPC-UA server' },
-    ])
-  })
-
-  it('installArduinoLib warns and returns ok:true when the install machinery throws', async () => {
-    // The handler swallows non-zero `arduino-cli lib install` exits as
-    // warnings — only catastrophic failures (binary missing, spawn
-    // error) bubble out as throws.  Either way the port logs a warning
-    // and reports ok:true so the build continues and arduino-cli
-    // compile becomes the source of truth for missing headers.
-    const handleLibraryInstallation = jest.fn(async () => {
-      throw new Error('lib install failed')
-    })
-    const log = jest.fn()
-    const port = createEditorCompilerPlatformPort(makeHandlers({ handleLibraryInstallation }), makeContext())
-    const result = await port.installArduinoLib({ libId: '' }, log)
-    expect(result.ok).toBe(true)
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('lib install failed'), 'warning')
+  it('readHmiSources reads the HMI sources folder as bytes by path', async () => {
+    const hmiSourcesPath = mkdtempSync(join(tmpdir(), 'hmi-sources-'))
+    try {
+      mkdirSync(join(hmiSourcesPath, 'client'))
+      writeFileSync(join(hmiSourcesPath, 'client', 'index.html'), '<html>')
+      const port = createEditorCompilerPlatformPort(makeHandlers(), makeContext({ hmiSourcesPath }))
+      const files = await port.readHmiSources()
+      expect(Object.keys(files)).toEqual(['client/index.html'])
+      const file = files['client/index.html']
+      expect(file).toBeInstanceOf(Uint8Array)
+      expect(typeof file === 'string' ? file : new TextDecoder().decode(file)).toBe('<html>')
+    } finally {
+      rmSync(hmiSourcesPath, { recursive: true, force: true })
+    }
   })
 
   // ---- uploadArduinoBoard — port wiring (regression for issue #5) ----
@@ -315,11 +303,27 @@ describe('createEditorCompilerPlatformPort', () => {
 
   // ---- packageVppPlugin --------------------------------------------------
 
+  const SCREEN_CONFIG_INPUTS = {
+    vppExtensions: { 'com.weidmuller.ucontrol': { 'data-hub': { enabled: false } } },
+    debugMapContent: '{}',
+    instances: [{ name: 'INSTANCE0', program: 'main' }],
+  }
+
   it('packageVppPlugin forwards to handler and returns empty files map on success', async () => {
     const handleVendorPluginPackaging = jest.fn(async () => undefined)
     const port = createEditorCompilerPlatformPort(makeHandlers({ handleVendorPluginPackaging }), makeContext())
-    const result = await port.packageVppPlugin({ boardTarget: 'SLM-RP4' }, () => undefined)
+    const result = await port.packageVppPlugin(
+      { boardTarget: 'SLM-RP4', screenConfigInputs: SCREEN_CONFIG_INPUTS },
+      () => undefined,
+    )
     expect(handleVendorPluginPackaging).toHaveBeenCalledTimes(1)
+    expect(handleVendorPluginPackaging).toHaveBeenCalledWith(
+      'SLM-RP4',
+      expect.any(String),
+      expect.any(String),
+      SCREEN_CONFIG_INPUTS,
+      expect.any(Function),
+    )
     // No `getVppRuntimeFloor` in the default context, so no floor is known —
     // which the pipeline reads as "no constraint".
     expect(result).toEqual({ files: {}, minRuntimeVersion: null })
@@ -328,7 +332,10 @@ describe('createEditorCompilerPlatformPort', () => {
   it('packageVppPlugin surfaces the VPP runtime floor when the context can resolve one', async () => {
     const getVppRuntimeFloor = jest.fn(() => '4.1.9')
     const port = createEditorCompilerPlatformPort(makeHandlers(), makeContext({ getVppRuntimeFloor }))
-    const result = await port.packageVppPlugin({ boardTarget: 'SLM-RP4' }, () => undefined)
+    const result = await port.packageVppPlugin(
+      { boardTarget: 'SLM-RP4', screenConfigInputs: SCREEN_CONFIG_INPUTS },
+      () => undefined,
+    )
     expect(getVppRuntimeFloor).toHaveBeenCalledWith('SLM-RP4')
     expect(result.minRuntimeVersion).toBe('4.1.9')
   })
@@ -340,7 +347,10 @@ describe('createEditorCompilerPlatformPort', () => {
       throw new Error('registry unreadable')
     })
     const port = createEditorCompilerPlatformPort(makeHandlers(), makeContext({ getVppRuntimeFloor }))
-    const result = await port.packageVppPlugin({ boardTarget: 'SLM-RP4' }, () => undefined)
+    const result = await port.packageVppPlugin(
+      { boardTarget: 'SLM-RP4', screenConfigInputs: SCREEN_CONFIG_INPUTS },
+      () => undefined,
+    )
     expect(result.minRuntimeVersion).toBeNull()
     expect(result.errors).toBeUndefined()
   })
@@ -350,7 +360,10 @@ describe('createEditorCompilerPlatformPort', () => {
       throw new Error('VPP read failed')
     })
     const port = createEditorCompilerPlatformPort(makeHandlers({ handleVendorPluginPackaging }), makeContext())
-    const result = await port.packageVppPlugin({ boardTarget: 'SLM-RP4' }, () => undefined)
+    const result = await port.packageVppPlugin(
+      { boardTarget: 'SLM-RP4', screenConfigInputs: SCREEN_CONFIG_INPUTS },
+      () => undefined,
+    )
     expect(result.files).toEqual({})
     expect(result.errors).toHaveLength(1)
     expect(result.errors?.[0]?.message).toBe('VPP read failed')
@@ -363,6 +376,7 @@ describe('createEditorCompilerPlatformPort', () => {
         _boardTarget: string,
         _projectPath: string,
         _sourceTargetFolderPath: string,
+        _screenConfigInputs: unknown,
         callback: (chunk: Buffer | string, level?: 'info' | 'error') => void,
       ) => {
         callback('plain string line', 'info')
@@ -371,7 +385,7 @@ describe('createEditorCompilerPlatformPort', () => {
       },
     )
     const port = createEditorCompilerPlatformPort(makeHandlers({ handleVendorPluginPackaging }), makeContext())
-    await port.packageVppPlugin({ boardTarget: 'SLM-RP4' }, log)
+    await port.packageVppPlugin({ boardTarget: 'SLM-RP4', screenConfigInputs: SCREEN_CONFIG_INPUTS }, log)
     expect(log).toHaveBeenCalledWith('plain string line', 'info')
     expect(log).toHaveBeenCalledWith('buffer line', 'error')
     expect(log).toHaveBeenCalledWith('default level line', 'info')
@@ -395,7 +409,13 @@ describe('createEditorCompilerPlatformPort', () => {
     // This stub answers every endpoint with a `/api/version` body, so
     // `/api/capabilities` yields no usable `runtimeVersion` and the probe
     // falls back — the exact shape of a runtime predating the endpoint.
-    expect(result).toEqual({ ok: true, version: '4.1.2', minEditorVersion: null, supportsProjectSnapshot: false })
+    expect(result).toEqual({
+      ok: true,
+      version: '4.1.2',
+      minEditorVersion: null,
+      supportsProjectSnapshot: false,
+      supportsHmi: false,
+    })
   })
 
   it('checkRuntimeVersion reads the editor floor from /api/capabilities when the device serves it', async () => {
@@ -413,7 +433,13 @@ describe('createEditorCompilerPlatformPort', () => {
       { context: { kind: 'editor-https', ip: '10.0.0.1', jwt: 'token' } },
       () => undefined,
     )
-    expect(result).toEqual({ ok: true, version: 'v4.2.0', minEditorVersion: '4.2.1', supportsProjectSnapshot: false })
+    expect(result).toEqual({
+      ok: true,
+      version: 'v4.2.0',
+      minEditorVersion: '4.2.1',
+      supportsProjectSnapshot: false,
+      supportsHmi: false,
+    })
   })
 
   it('checkRuntimeVersion falls back to /api/version when capabilities 404s', async () => {
@@ -430,7 +456,13 @@ describe('createEditorCompilerPlatformPort', () => {
       { context: { kind: 'editor-https', ip: '10.0.0.1', jwt: 'token' } },
       log,
     )
-    expect(result).toEqual({ ok: true, version: 'v4.1.7', minEditorVersion: null, supportsProjectSnapshot: false })
+    expect(result).toEqual({
+      ok: true,
+      version: 'v4.1.7',
+      minEditorVersion: null,
+      supportsProjectSnapshot: false,
+      supportsHmi: false,
+    })
     // The 404 is the normal answer from every deployed runtime — it must not
     // nag the user on every upload.
     expect(log).not.toHaveBeenCalled()
@@ -450,7 +482,13 @@ describe('createEditorCompilerPlatformPort', () => {
       { context: { kind: 'editor-https', ip: '10.0.0.1', jwt: 'token' } },
       log,
     )
-    expect(result).toEqual({ ok: true, version: null, minEditorVersion: null, supportsProjectSnapshot: false })
+    expect(result).toEqual({
+      ok: true,
+      version: null,
+      minEditorVersion: null,
+      supportsProjectSnapshot: false,
+      supportsHmi: false,
+    })
     expect(log).toHaveBeenCalledWith(expect.stringContaining('Could not reach runtime'), 'warning')
   })
 
@@ -467,7 +505,13 @@ describe('createEditorCompilerPlatformPort', () => {
       { context: { kind: 'editor-https', ip: '10.0.0.1', jwt: 'token' } },
       log,
     )
-    expect(result).toEqual({ ok: true, version: null, minEditorVersion: null, supportsProjectSnapshot: false })
+    expect(result).toEqual({
+      ok: true,
+      version: null,
+      minEditorVersion: null,
+      supportsProjectSnapshot: false,
+      supportsHmi: false,
+    })
     expect(log).toHaveBeenCalledWith(expect.stringContaining('probe blew up'), 'warning')
   })
 

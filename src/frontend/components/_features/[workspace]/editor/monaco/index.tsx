@@ -10,13 +10,13 @@ import { useAI, useCapabilities, useEdgeAccountPort, useProject } from '../../..
 import { useDebugBoolValuesMap, useDebugNonBoolValuesMap } from '../../../../../hooks/use-debug-value'
 import { registerAIInlineCompletions } from '../../../../../services/ai/inline-completions'
 import { getCppMemberCompletions, projectTypeNamePredicate } from '../../../../../services/cpp-scope'
+import { externalReloadWarning, resolveExternalBodyReload } from '../../../../../services/external-pou-reload'
 import { executeSaveActiveFile, executeSaveProject } from '../../../../../services/save-actions'
 import { pouUri, splitExpression } from '../../../../../services/st-lsp'
-import { openPLCStoreBase, useOpenPLCStore } from '../../../../../store'
+import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../../store'
 import { applyAcceptedHunks, computeHunks } from '../../../../../utils/ai-diff-review'
 import { memberChainBefore } from '../../../../../utils/cpp/member-chain'
 import { getExtensionFromLanguage, getFolderFromPouType } from '../../../../../utils/PLC/pou-file-extensions'
-import { parseHybridPouFromString, parseTextualPouFromString } from '../../../../../utils/PLC/pou-text-parser'
 import { Modal, ModalContent, ModalTitle } from '../../../../_molecules/modal'
 import { toast } from '../../../[app]/toast/use-toast'
 import { renderDiffReview } from './ai-diff-review'
@@ -120,6 +120,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   const aiPort = useAI()
   const edgeAccount = useEdgeAccountPort()
   const projectPort = useProject()
+  const store = useOpenPLCStoreApi()
 
   const {
     editor,
@@ -166,7 +167,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   const [contentToDrop, setContentToDrop] = useState<PouToText>()
   const [newName, setNewName] = useState<string>('')
   const [localText, setLocalText] = useState<string>(() => {
-    const pou = openPLCStoreBase.getState().project.data.pous.find((p) => p.name === name)
+    const pou = store.getState().project.data.pous.find((p) => p.name === name)
     return typeof pou?.body.value === 'string' ? pou.body.value : ''
   })
   const watchedFilePathRef = useRef<string | null>(null)
@@ -181,10 +182,10 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
   // Sync local text when POU identity changes
   useEffect(() => {
-    const currentPou = openPLCStoreBase.getState().project.data.pous.find((p) => p.name === name)
+    const currentPou = store.getState().project.data.pous.find((p) => p.name === name)
     const newContent = typeof currentPou?.body.value === 'string' ? currentPou.body.value : ''
     setLocalText(newContent)
-  }, [name, language, path])
+  }, [name, language, path, store])
 
   // Also sync when pous changes in store (for external updates)
   useEffect(() => {
@@ -211,7 +212,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     }
 
     const handleKeepHunk = (hunkId: string) => {
-      const state = openPLCStoreBase.getState()
+      const state = store.getState()
       const current = state.ai.pendingDiffs[name]
       if (!current) return
       const nextAccepted = current.acceptedHunks.filter((id) => id !== hunkId)
@@ -223,7 +224,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     }
 
     const handleUndoHunk = (hunkId: string) => {
-      const state = openPLCStoreBase.getState()
+      const state = store.getState()
       const current = state.ai.pendingDiffs[name]
       if (!current) return
 
@@ -265,6 +266,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     clearPendingDiff,
     updatePendingDiff,
     updatePendingDiffAcceptedHunks,
+    store,
   ])
 
   // Every multi-mounted MonacoEditor subscribes to `searchQuery`, but only the active tab reveals a match.
@@ -317,7 +319,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   useEffect(() => {
     if (!capabilities.hasFileWatcher) return
 
-    const currentProjectPath = openPLCStoreBase.getState().project.meta.path
+    const currentProjectPath = store.getState().project.meta.path
     if (!currentProjectPath || !pou) return
 
     if (!projectPort.watchFile || !projectPort.onFileExternalChange) return
@@ -332,28 +334,33 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     const handleExternalChange = (filePath: string) => {
       if (filePath !== watchedFilePathRef.current) return
 
-      const isSaved = openPLCStoreBase.getState().fileActions.getSavedState({ name })
+      const isSaved = store.getState().fileActions.getSavedState({ name })
       if (isSaved) {
         void reloadFromDisk()
       }
     }
 
     const reloadFromDisk = async () => {
-      if (!watchedFilePathRef.current) return
+      const filePath = watchedFilePathRef.current
+      if (!filePath) return
 
       try {
-        const result = await projectPort.readFileContent(watchedFilePathRef.current)
+        const outcome = await resolveExternalBodyReload(store, projectPort, {
+          pouName: name,
+          filePath,
+          language,
+          pouType: pou.pouType,
+        })
 
-        if (result.success && result.content) {
-          const parsedPou =
-            language === 'st' || language === 'il'
-              ? parseTextualPouFromString(result.content, language, pou.pouType)
-              : parseHybridPouFromString(result.content, language, pou.pouType)
-          const newBodyValue = typeof parsedPou.body.value === 'string' ? parsedPou.body.value : ''
-
-          setLocalText(newBodyValue)
+        if (outcome.kind === 'apply') {
+          setLocalText(outcome.body)
           // The body came from disk, so this write must not mark the POU unsaved.
-          runWithoutDirtying(isSyncingModelRef, () => updatePou({ name, content: { language, value: newBodyValue } }))
+          runWithoutDirtying(isSyncingModelRef, () => updatePou({ name, content: { language, value: outcome.body } }))
+        }
+
+        const warning = externalReloadWarning(outcome, 'file-change')
+        if (warning) {
+          toast({ title: warning.title, description: warning.description, variant: 'warn' })
         }
       } catch (err) {
         console.error('[Monaco FileWatch] Failed to reload file:', err)
@@ -369,7 +376,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
         watchedFilePathRef.current = null
       }
     }
-  }, [pou?.pouType, name, language, capabilities.hasFileWatcher])
+  }, [pou?.pouType, name, language, capabilities.hasFileWatcher, store])
 
   // onMount only fires once, so onDidChangeModel detects later model switches (tab changes
   // with keepCurrentModel) and bumps modelVersion to trigger debugVarPositions recomputation.
@@ -665,7 +672,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
               data: { pous: currentPous, dataTypes: currentDataTypes },
             },
             libraries: currentLibraries,
-          } = openPLCStoreBase.getState()
+          } = store.getState()
           const members = await getCppMemberCompletions(
             name,
             anchor,
@@ -690,7 +697,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
         const stdLibSuggestions = cppStandardLibraryCompletion({ range }).suggestions
         const snippetSuggestions = cppSnippetsCompletion({ range }).suggestions
 
-        const boardInfo = openPLCStoreBase.getState().deviceAvailableOptions.availableBoards.get(deviceBoard)
+        const boardInfo = store.getState().deviceAvailableOptions.availableBoards.get(deviceBoard)
         const offerArduinoApi = resolveTargetCapabilities(boardInfo).arduinoApiCompletions
         const arduinoSuggestions = offerArduinoApi ? arduinoApiCompletion({ range }).suggestions : []
 
@@ -716,7 +723,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       completionDisposable.dispose()
       signatureHelpDisposable.dispose()
     }
-  }, [language, deviceBoard, pouVariables, name])
+  }, [language, deviceBoard, pouVariables, name, store])
 
   const aiState = useOpenPLCStore().ai
 
@@ -728,8 +735,12 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
     if (!aiPort) return
 
-    const registration = registerAIInlineCompletions(aiPort, {
+    const modelUri = editorRef.current?.getModel()?.uri
+    if (!modelUri) return
+
+    const registration = registerAIInlineCompletions(store, aiPort, {
       monacoInstance: monaco,
+      modelUri,
       pouName: name,
       language,
       session: edgeAccount?.session,
@@ -739,12 +750,15 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
   }, [
     name,
     language,
+    editorModelPath,
+    editorInstanceId,
     aiState.isEnabled,
     aiState.hasConsented,
     aiState.preferences.inlineCompletionsEnabled,
     capabilities.hasAIAssistant,
     aiPort,
     edgeAccount,
+    store,
   ])
 
   function handleEditorBeforeMount(monacoInstance: typeof monaco) {
@@ -783,7 +797,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
     const model = editorInstance.getModel()
     if (model) {
-      const storePou = openPLCStoreBase.getState().project.data.pous.find((p) => p.name === name)
+      const storePou = store.getState().project.data.pous.find((p) => p.name === name)
       const storeBodyValue = typeof storePou?.body.value === 'string' ? storePou.body.value : ''
       if (model.getValue() !== storeBodyValue) {
         isSyncingModelRef.current = true
@@ -796,14 +810,14 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     focusDisposables.current.onBlur?.dispose()
 
     focusDisposables.current.onFocus = editorInstance.onDidFocusEditorText(() => {
-      openPLCStoreBase.getState().editorActions.setMonacoFocused(true)
+      store.getState().editorActions.setMonacoFocused(true)
     })
 
     focusDisposables.current.onBlur = editorInstance.onDidBlurEditorText(() => {
-      openPLCStoreBase.getState().editorActions.setMonacoFocused(false)
+      store.getState().editorActions.setMonacoFocused(false)
     })
 
-    const isDark = openPLCStoreBase.getState().workspace.systemConfigs.shouldUseDarkMode
+    const isDark = store.getState().workspace.systemConfigs.shouldUseDarkMode
     if (!didApplyInitialTheme) {
       applyThemeNow(monacoInstance, isDark)
       didApplyInitialTheme = true
@@ -813,13 +827,13 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
 
     if (capabilities.hasFileWatcher) {
       void (async () => {
-        const isSaved = openPLCStoreBase.getState().fileActions.getSavedState({ name })
+        const isSaved = store.getState().fileActions.getSavedState({ name })
         if (!isSaved) return
 
-        const currentPou = openPLCStoreBase.getState().project.data.pous.find((p) => p.name === name)
+        const currentPou = store.getState().project.data.pous.find((p) => p.name === name)
         if (!currentPou) return
 
-        const currentProjectPath = openPLCStoreBase.getState().project.meta.path
+        const currentProjectPath = store.getState().project.meta.path
         if (!currentProjectPath) return
 
         try {
@@ -827,23 +841,21 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
           const pouFolder = getFolderFromPouType(currentPou.pouType)
           const fullPath = `${currentProjectPath}/pous/${pouFolder}/${name}${actualExtension}`
 
-          const result = await projectPort.readFileContent(fullPath)
+          const outcome = await resolveExternalBodyReload(store, projectPort, {
+            pouName: name,
+            filePath: fullPath,
+            language,
+            pouType: currentPou.pouType,
+          })
 
-          if (result.success && result.content) {
-            const parsedPou =
-              language === 'st' || language === 'il'
-                ? parseTextualPouFromString(result.content, language, currentPou.pouType)
-                : parseHybridPouFromString(result.content, language, currentPou.pouType)
-            const newBodyValue = typeof parsedPou.body.value === 'string' ? parsedPou.body.value : ''
+          if (outcome.kind === 'apply') {
+            setLocalText(outcome.body)
+            runWithoutDirtying(isSyncingModelRef, () => updatePou({ name, content: { language, value: outcome.body } }))
+          }
 
-            const currentBodyValue = typeof currentPou.body.value === 'string' ? currentPou.body.value : ''
-            if (newBodyValue !== currentBodyValue) {
-              setLocalText(newBodyValue)
-              // Same as `reloadFromDisk`: the body came from disk, not from the user.
-              runWithoutDirtying(isSyncingModelRef, () =>
-                updatePou({ name, content: { language, value: newBodyValue } }),
-              )
-            }
+          const warning = externalReloadWarning(outcome, 'editor-mount')
+          if (warning) {
+            toast({ title: warning.title, description: warning.description, variant: 'warn' })
           }
         } catch (err) {
           console.error('[Monaco] Failed to check for external changes on mount:', err)
@@ -876,7 +888,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     if (capabilities.hasPythonLSP && language === 'python' && pou) {
       injectPythonTemplateIfNeeded(editorInstance, pou, name)
       // Hands the LSP the POU's variables so Pyright doesn't flag every IEC I/O reference as undefined.
-      initPythonLSP(monacoInstance)
+      initPythonLSP(store, monacoInstance)
         .then(() =>
           setupPythonLSPForEditor(editorInstance, {
             pouName: name,
@@ -894,16 +906,16 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
     }
 
     editorInstance.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, () => {
-      if (openPLCStoreBase.getState().workspace.editingState !== 'save-request') {
-        void executeSaveActiveFile(projectPort, capabilities)
+      if (store.getState().workspace.editingState !== 'save-request') {
+        void executeSaveActiveFile(store, projectPort, capabilities)
       }
     })
 
     editorInstance.addCommand(
       monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.KeyS,
       () => {
-        if (openPLCStoreBase.getState().workspace.editingState !== 'save-request') {
-          void executeSaveProject(projectPort, capabilities)
+        if (store.getState().workspace.editingState !== 'save-request') {
+          void executeSaveProject(store, projectPort, capabilities)
         }
       },
     )
@@ -912,15 +924,14 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       editorInstance.addCommand(
         monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.KeyL,
         () => {
-          const aiActions = openPLCStoreBase.getState().aiActions
+          const aiActions = store.getState().aiActions
           aiActions.toggleChat()
         },
       )
     }
 
-    // Tab/Enter split so AI ghost text and the LSP dropdown can coexist; gated inert while AI
-    // is off via a context key driven from `inlineCompletionsActive` (see the effect below).
-    coexistenceRef.current = installAiLspCoexistenceKeybindings(editorInstance, monacoInstance)
+    // Tab commits visible AI ghost text; inert while AI is off (context key, see the effect below).
+    coexistenceRef.current = installAiLspCoexistenceKeybindings(editorInstance, monacoInstance.KeyCode.Tab)
     coexistenceRef.current.setActive(inlineCompletionsActive)
 
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -937,7 +948,7 @@ const MonacoEditor = (props: monacoEditorProps): ReturnType<typeof PrimitiveEdit
       ? (e: Event) => {
           const code = (e as CustomEvent<string>).detail
           if (!code) return
-          const currentEditorName = openPLCStoreBase.getState().editor.meta.name
+          const currentEditorName = store.getState().editor.meta.name
           if (currentEditorName !== name) return
           const position = editorInstance.getPosition()
           if (!position) return
@@ -1182,8 +1193,8 @@ void loop()
     }),
   }
 
-  // Syncs the coexistence Tab overrides without remounting the editor; `editorInstanceId`
-  // re-asserts them after a remount.
+  // Syncs the coexistence Tab action without remounting the editor; `editorInstanceId`
+  // re-asserts it after a remount.
   useEffect(() => {
     coexistenceRef.current?.setActive(inlineCompletionsActive)
   }, [inlineCompletionsActive, editorInstanceId])

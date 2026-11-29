@@ -35,45 +35,9 @@
  */
 
 import { LIC_BLOB_SIZE } from '../../shared/debug/license-blob'
+import type { DeviceActivationInput, DeviceActivationResult } from '../../shared/license/license-flow'
 import { getEdgeApiBaseUrl } from '../library-manager/desktop-catalog-transport'
 import { defaultPortFor, httpModuleFor } from '../utils/http-module'
-
-/**
- * Input to `checkDeviceActivation` — exactly the two fields the wire accepts.
- *
- * There is deliberately no `vppId` or `keyId` here. Both existed only to feed the
- * removed dev signer: `ActivateVppLicenseDto` has no such field, and the backend
- * derives its own product and signing-key material from `packageId`. Keeping them
- * would advertise a choice the caller does not have.
- */
-export interface DeviceActivationInput {
-  /** 16-byte device id, LOWERCASE hex (from `deriveDeviceId`). */
-  deviceId: string
-  /** VPP package id (e.g. `com.openplc.espressif-licensed`) — `package.id`. */
-  packageId: string
-}
-
-/**
- * Result of an activation check. Best-effort: transport / backend errors surface
- * as `{ licensed: false, error }` rather than throwing, so the licensing routine
- * can degrade without a hard failure.
- *
- * `reason` and `error` are SEPARATE on purpose and callers must keep them apart.
- * `reason` is the backend's business answer ("no purchase on record") and means
- * demo mode is correct. `error` means we never got an answer — a 429 from the
- * rate limiter, a 503 when no signer is configured, a 404 for an unknown package,
- * a dropped connection. Collapsing the two tells someone who already owns a
- * license to go buy one.
- */
-export interface DeviceActivationResult {
-  licensed: boolean
-  /** License blob bytes (98 B) when `licensed` — ready to write via FC 0x49. */
-  license?: number[]
-  /** Backend-supplied reason (e.g. "no active subscription"). */
-  reason?: string
-  /** Populated on transport / backend failure (best-effort path). */
-  error?: string
-}
 
 /** The exact JSON body `ActivateVppLicenseDto` accepts. */
 interface EdgeActivationRequestBody {
@@ -106,11 +70,11 @@ export async function checkDeviceActivation(input: DeviceActivationInput): Promi
     const data = unwrapHttpEnvelope(raw) as Partial<EdgeActivationResponse> | undefined
 
     if (!data || typeof data.licensed !== 'boolean') {
-      return { licensed: false, error: 'The licence server sent a reply the editor could not read.' }
+      return { licensed: false, error: 'The license server sent a reply the editor could not read.' }
     }
     if (!data.licensed) return { licensed: false, reason: data.reason }
     if (typeof data.license !== 'string') {
-      return { licensed: false, error: 'The licence server reported a licence but sent no licence data.' }
+      return { licensed: false, error: 'The license server reported a license but sent no license data.' }
     }
 
     // `Buffer.from(s, 'base64')` NEVER throws: the decoder silently skips invalid
@@ -122,7 +86,7 @@ export async function checkDeviceActivation(input: DeviceActivationInput): Promi
     if (blob.length !== LIC_BLOB_SIZE) {
       return {
         licensed: false,
-        error: 'The licence server sent licence data the editor could not use.',
+        error: 'The license server sent license data the editor could not use.',
       }
     }
 
@@ -167,7 +131,7 @@ function postJson(url: string, body: unknown): Promise<unknown> {
         res.on('end', () => {
           const status = res.statusCode ?? 0
           if (status < 200 || status >= 300) {
-            reject(new Error(`The licence server refused the request (HTTP ${status}).`))
+            reject(new Error(`The license server refused the request (HTTP ${status}).`))
             return
           }
           try {
@@ -177,14 +141,14 @@ function postJson(url: string, body: unknown): Promise<unknown> {
             // worth keeping OUT of the dialog: the user can act on "the server
             // sent something unreadable", never on a parser's column number.
             console.warn('[license] activation response was not valid JSON:', err)
-            reject(new Error('The licence server sent a reply the editor could not read.'))
+            reject(new Error('The license server sent a reply the editor could not read.'))
           }
         })
       },
     )
 
     req.setTimeout(REQUEST_TIMEOUT_MS, () => {
-      req.destroy(new Error('The licence server did not answer in time.'))
+      req.destroy(new Error('The license server did not answer in time.'))
     })
     req.on('error', (err) => reject(err))
     req.write(payload)

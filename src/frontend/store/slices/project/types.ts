@@ -31,6 +31,8 @@ import type {
   S7CommSystemArea,
   SerialConfig,
 } from '../../../../middleware/shared/ports/types'
+import type { HmiElementKind } from '../../../../middleware/shared/utils/hmi/references'
+import type { HmiSettings } from '../../../../middleware/shared/utils/hmi/settings'
 
 // ---------------------------------------------------------------------------
 // DTOs
@@ -114,6 +116,10 @@ export type ProjectActions = {
   // Meta
   updateMetaName: (name: string) => void
   updateMetaPath: (path: string) => void
+
+  /** Read / write opaque VPP screen data keyed by (packageId, screenId). */
+  getVppExtension: (packageId: string, screenId: string) => unknown
+  setVppExtension: (packageId: string, screenId: string, data: unknown) => void
 
   /** Replace the in-memory `library.json` content.  Library projects
    *  only — POU bodies use `updatePou` for the same flow.  The
@@ -277,6 +283,19 @@ export type ProjectActions = {
   /** Rewrite the code view's buffer from the list. No-op when that view isn't open. */
   regenerateGlobalVariableListText: (name: string) => void
 
+  /** Adds a screen or widget block; the first one starts the project's HMI with default settings. */
+  createHmiElement: (kind: HmiElementKind, name: string, source: string) => void
+  /** Removes it and queues its file for deletion. */
+  deleteHmiElement: (kind: HmiElementKind, name: string) => void
+  /** Renames it, its own FUNCTION_BLOCK header included, and queues the old file for deletion. References are
+   *  `propagateHmiRename`'s. */
+  renameHmiElement: (kind: HmiElementKind, oldName: string, newName: string) => void
+  /** Renames every reference to a screen or widget block in the other HMI files and in HMI Settings. */
+  propagateHmiRename: (kind: HmiElementKind, oldName: string, newName: string) => void
+  updateHmiSource: (kind: HmiElementKind, name: string, source: string) => void
+  /** Replaces HMI Settings, also when the file on disk did not validate. */
+  updateHmiSettings: (settings: HmiSettings) => void
+
   // Data types
   createDatatype: (dto: DataTypeDTO & { rowToInsert?: number }) => ProjectResponse
   deleteDatatype: (name: string) => void
@@ -338,6 +357,10 @@ export type ProjectActions = {
       bufferMapping?: Partial<ModbusBufferMapping>
     },
   ) => ProjectResponse
+  /** Drop one persisted buffer count, returning that segment to "publish
+   *  whatever the image turns out to be". The group and the mapping go with it
+   *  once empty, so an untouched server keeps the absent shape on disk. */
+  clearServerBufferCount: (name: string, group: keyof ModbusBufferMapping, field: string) => ProjectResponse
 
   // S7Comm
   updateS7CommServerSettings: (name: string, settings: Partial<S7CommServerSettings>) => ProjectResponse
@@ -376,6 +399,8 @@ export type ProjectActions = {
   addOpcUaNode: (name: string, node: OpcUaNodeConfig) => ProjectResponse
   updateOpcUaNode: (name: string, nodeId: string, updates: Partial<OpcUaNodeConfig>) => ProjectResponse
   removeOpcUaNode: (name: string, nodeId: string) => ProjectResponse
+  addOpcUaNodes: (name: string, nodes: OpcUaNodeConfig[]) => ProjectResponse
+  removeOpcUaNodes: (name: string, nodeIds: string[]) => ProjectResponse
 
   // Remote devices
   createRemoteDevice: (dto: RemoteDeviceDTO) => ProjectResponse
@@ -403,6 +428,13 @@ export type ProjectActions = {
     updates: Partial<Omit<ModbusIOGroup, 'id' | 'ioPoints'>>,
   ) => ProjectResponse
   deleteIOGroup: (deviceName: string, groupId: string) => ProjectResponse
+  /**
+   * Adds many IO groups in one state update and one address recalculation
+   * (bulk import). With `replace: true` the device's existing groups are
+   * removed first. Rejects the whole batch if it would leave two groups with
+   * the same name on the device.
+   */
+  importIOGroups: (deviceName: string, groups: ModbusIOGroup[], options?: { replace?: boolean }) => ProjectResponse
   updateIOPointAlias: (deviceName: string, groupId: string, pointId: string, alias: string) => ProjectResponse
   updateEthercatConfig: (deviceName: string, ethercatConfig: EthercatConfig) => ProjectResponse
   updateCanConfig: (deviceName: string, canConfig: CanConfig) => ProjectResponse

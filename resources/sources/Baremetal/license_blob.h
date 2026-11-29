@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Autonomy®
 /*
 license_blob.h - On-device license blob binary layout + storage CRC (OLS-01, OLS-03)
-Copyright (C) 2022 OpenPLC - Thiago Alves
 
 Materialization of lic_payload_t / lic_blob_t (see hardware-licensing design).
 Shared by every storage backend (AVR EEPROM, ESP32 NVS) and by the Modbus
@@ -52,8 +53,8 @@ typedef struct __attribute__((packed)) {
 #define LIC_MAGIC_LE      0x434C504Fu   /* bytes 4F 50 4C 43 */
 #define LIC_BLOB_SIZE     98u
 #define LIC_PAYLOAD_SIZE  30u
-/* Width of the `device_id` field, and therefore of the identity anything
- * reports for this board (`license_gate_device_id`). It lives here, with the
+/* Width of the `device_id` field, and therefore of the device identity
+ * derived for this board. It lives here, with the
  * layout, because it is a property of the BLOB: the verifier memcmp's exactly
  * this many bytes at LIC_OFF_DEVICE_ID. The static assert at the bottom binds
  * the two so they cannot drift. */

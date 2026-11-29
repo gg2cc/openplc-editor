@@ -19,13 +19,18 @@ export type TabsProps = {
         protocol: 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen' | 'serial'
       }
     | { type: 'vendor-screen'; screenName: string }
+    | { type: 'diagnostics' }
     | { type: 'package-manager' }
     | { type: 'library-manager' }
     | { type: 'library-manifest' }
     | { type: 'user-management' }
     | { type: 'persistent-storage' }
     | { type: 'ethercat-device'; busName: string; deviceId: string }
+    | { type: 'ethercat-module'; busName: string; deviceId: string; moduleId: string }
     | { type: 'diff-viewer'; filePath: string }
+    | { type: 'hmi-screen' }
+    | { type: 'hmi-widget' }
+    | { type: 'hmi-settings' }
   configuration?: Record<string, unknown>
 }
 

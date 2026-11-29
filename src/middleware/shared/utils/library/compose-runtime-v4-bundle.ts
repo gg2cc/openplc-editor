@@ -84,15 +84,16 @@ export interface ComposeRuntimeV4BundleInput {
     s7Comm: string | null
     /** From `generateOpcUaConfig(servers, generated_debug.cpp, instances)`. */
     opcUa: string | null
-    /** From `generateEthercatConfig(remoteDevices)`.  Caller should
-     *  run `validateEthercatConfig` first and abort the compile (not
-     *  call the composer) when validation produces errors. */
-    ethercat: string
     /** From `generateCanConfig(remoteDevices)`. */
     can?: string | null
     /** From `generateCanopenConfig(remoteDevices)`. */
     canopen?: string | null
+    /** From `generateSerialConfig(remoteDevices)`. */
     serial?: string | null
+    /** EtherCAT legacy config, from `generateRuntimeConfs`. `null` skips it. */
+    ethercat: string | null
+    ethercatBusconfig: string | null
+    ethercatIomapping: string | null
   }
 }
 
@@ -144,7 +145,10 @@ export function composeRuntimeV4Bundle(input: ComposeRuntimeV4BundleInput): Reco
   if (input.confs.can) files['conf/can.json'] = input.confs.can
   if (input.confs.canopen) files['conf/canopen.json'] = input.confs.canopen
   if (input.confs.serial) files['conf/serial.json'] = input.confs.serial
-  files['conf/ethercat.json'] = input.confs.ethercat
+  // Legacy runtimes get `ethercat.json` even when empty, as they always did.
+  if (input.confs.ethercat !== null) files['conf/ethercat.json'] = input.confs.ethercat
+  if (input.confs.ethercatBusconfig) files['conf/ethercat_busconfig.json'] = input.confs.ethercatBusconfig
+  if (input.confs.ethercatIomapping) files['conf/ethercat_iomapping.json'] = input.confs.ethercatIomapping
 
   return files
 }

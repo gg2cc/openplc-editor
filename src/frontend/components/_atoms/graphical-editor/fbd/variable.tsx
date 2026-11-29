@@ -7,7 +7,7 @@ import { useDebugCompositeKey } from '../../../../hooks/use-debug-composite-key'
 import { useDebugValue, useIsDebuggerVisible } from '../../../../hooks/use-debug-value'
 import { forceDebugVariable, releaseDebugVariable } from '../../../../services/debug-force-variable'
 import { resolveScopeExpressionType } from '../../../../services/graphical-scope'
-import { useOpenPLCStore } from '../../../../store'
+import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { cn } from '../../../../utils/cn'
 import { resolveArrayVariableByName } from '../../../../utils/PLC/array-variable-utils'
 import { encodeForceValue, isForcedValueHigh } from '../../../../utils/variable-sizes'
@@ -21,6 +21,7 @@ import { DebugValueBadge } from '../debug-value-badge'
 import { BlockVariant } from '../types/block'
 import { validateVariableType } from '../utils'
 import { FBDBlockAutoComplete } from './autocomplete'
+import { FbdSlimFrame } from './block-visual'
 import { CustomHandle } from './handle'
 import {
   BlockNode,
@@ -30,6 +31,7 @@ import {
   VariableNode,
   VariableProps,
 } from './utils'
+import { FBD_MONO_CLASS } from './utils/block-style'
 import {
   DEFAULT_VARIABLE_HEIGHT,
   DEFAULT_VARIABLE_WIDTH,
@@ -39,6 +41,7 @@ import {
 import { getFBDPouVariablesRungNodeAndEdges } from './utils/utils'
 
 const VariableElement = (block: VariableProps) => {
+  const store = useOpenPLCStoreApi()
   const { id, data, selected } = block
   const elementWidth = getVariableNodeWidth(block)
   const textAreaWidth = elementWidth - (VARIABLE_ELEMENT_SIZE - DEFAULT_VARIABLE_WIDTH)
@@ -296,21 +299,23 @@ const VariableElement = (block: VariableProps) => {
     e.preventDefault()
     e.stopPropagation()
     setIsContextMenuOpen(false)
-    if (data.variable.name) await forceDebugVariable(debugger_, compositeKey, debugIndex, new Uint8Array([1]), true)
+    if (data.variable.name)
+      await forceDebugVariable(store, debugger_, compositeKey, debugIndex, new Uint8Array([1]), true)
   }
 
   const handleForceFalse = async (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
     setIsContextMenuOpen(false)
-    if (data.variable.name) await forceDebugVariable(debugger_, compositeKey, debugIndex, new Uint8Array([0]), false)
+    if (data.variable.name)
+      await forceDebugVariable(store, debugger_, compositeKey, debugIndex, new Uint8Array([0]), false)
   }
 
   const handleReleaseForce = async (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
     setIsContextMenuOpen(false)
-    if (data.variable.name) await releaseDebugVariable(debugger_, compositeKey, debugIndex)
+    if (data.variable.name) await releaseDebugVariable(store, debugger_, compositeKey, debugIndex)
   }
 
   const handleForceValue = (e: React.MouseEvent) => {
@@ -354,7 +359,15 @@ const VariableElement = (block: VariableProps) => {
       return
     }
 
-    await forceDebugVariable(debugger_, compositeKey, debugIndex, valueBuffer, isForcedValueHigh(forceValue), varType)
+    await forceDebugVariable(
+      store,
+      debugger_,
+      compositeKey,
+      debugIndex,
+      valueBuffer,
+      isForcedValueHigh(forceValue),
+      varType,
+    )
 
     setForceValueModalOpen(false)
     setForceValue('')
@@ -391,7 +404,7 @@ const VariableElement = (block: VariableProps) => {
   const handleSubmitVariableValueOnTextareaBlur = (variableName?: string) => {
     const variableNameToSubmit = variableName || variableValue
 
-    const { project, fbdFlows } = useOpenPLCStore.getState()
+    const { project, fbdFlows } = store.getState()
     const { pou, rung, node } = getFBDPouVariablesRungNodeAndEdges(pouName, project.data.pous, fbdFlows, {
       nodeId: id,
     })
@@ -460,12 +473,6 @@ const VariableElement = (block: VariableProps) => {
               style={{
                 width: elementWidth,
                 height: VARIABLE_ELEMENT_HEIGHT,
-                ...(debuggerColor
-                  ? {
-                      borderColor: debuggerColor,
-                      boxShadow: `0 0 0 2px ${debuggerColor}33 inset`,
-                    }
-                  : {}),
                 ...(isDebuggerVisible
                   ? {
                       pointerEvents: 'auto' as const,
@@ -473,18 +480,13 @@ const VariableElement = (block: VariableProps) => {
                     }
                   : {}),
               }}
-              className={cn(
-                'relative flex items-center justify-center rounded-md border border-neutral-850 bg-white p-1 text-neutral-1000 dark:bg-neutral-900 dark:text-neutral-50',
-                'hover:border-transparent hover:ring-2 hover:ring-brand',
-                {
-                  'border-transparent ring-2 ring-brand': selected && !debuggerColor,
-                },
-              )}
+              className='group relative flex items-center justify-center p-1 text-neutral-1000 dark:text-neutral-50'
               onMouseEnter={onMouseEnter}
               onMouseLeave={onMouseLeave}
               onClick={isDebuggerVisible ? handleClick : undefined}
               onContextMenu={isDebuggerVisible ? handleClick : undefined}
             >
+              <FbdSlimFrame selected={selected && !debuggerColor} borderColour={debuggerColor} />
               <div
                 className='relative flex items-center'
                 style={{
@@ -493,14 +495,14 @@ const VariableElement = (block: VariableProps) => {
                 }}
               >
                 <HighlightedTextArea
-                  textAreaClassName={cn('text-center placeholder:text-center text-xs leading-3', {
+                  textAreaClassName={cn('text-center placeholder:text-center text-xs leading-3', FBD_MONO_CLASS, {
                     'text-yellow-500': !isAVariable,
                     'text-red-500': inputError,
                     'font-bold': isForced,
                     'text-[#80C000]': isForced && forcedBoolValue,
                     'text-[#4080FF]': isForced && !forcedBoolValue,
                   })}
-                  highlightClassName={cn('text-center placeholder:text-center text-xs leading-3', {})}
+                  highlightClassName={cn('text-center placeholder:text-center text-xs leading-3', FBD_MONO_CLASS)}
                   scrollableIndicatorClassName={cn({
                     '-right-1': data.variant === 'output-variable' || data.variant === 'inout-variable',
                     '-left-1': data.variant === 'input-variable',

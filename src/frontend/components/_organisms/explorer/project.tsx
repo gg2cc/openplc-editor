@@ -3,10 +3,15 @@ import { useEffect, useState } from 'react'
 import { projectCapabilities } from '../../../../middleware/shared/ports/types'
 import { useCapabilities, useProject } from '../../../../middleware/shared/providers'
 import { FolderIcon } from '../../../assets/icons/interface/Folder'
+import { useIsEditingLocked } from '../../../hooks/use-editing-lock'
 import { useTargetCapabilities } from '../../../hooks/use-target-capabilities'
 import { useOpenPLCStore } from '../../../store'
 import type { TabsProps } from '../../../store/slices/tabs'
-import { CreateEditorObjectFromTab, LIBRARY_MANIFEST_TAB_NAME } from '../../../store/slices/tabs/utils'
+import {
+  CreateEditorObjectFromTab,
+  HMI_SETTINGS_TAB_NAME,
+  LIBRARY_MANIFEST_TAB_NAME,
+} from '../../../store/slices/tabs/utils'
 import { isUserManagementCapableRuntime } from '../../../utils/device'
 import { isNativeScreenAvailable } from '../../../utils/native-screens'
 import { useToast } from '../../_features/[app]/toast/use-toast'
@@ -44,19 +49,21 @@ const Project = () => {
   const { toast } = useToast()
   const {
     project: {
-      data: { pous, dataTypes, globalVariableLists, configurations, servers, remoteDevices },
+      data: { pous, dataTypes, globalVariableLists, configurations, servers, remoteDevices, hmi },
       meta: { name, type: projectType, path: projectPath },
     },
     projectActions: { updateMetaName },
     tabsActions: { updateTabs },
-    editorActions: { setEditor, addModel, getEditorFromEditors },
+    editorActions: { setEditor, addModel, getEditorFromEditors, removeModel },
     workspaceActions: { setSelectedProjectTreeLeaf },
+    hmiActions: { openSettings: openHmiSettings },
     searchQuery,
   } = useOpenPLCStore()
 
   // Read-only / forked projects can't be renamed — the backend rename
   // endpoint requires edit access, so gate the affordance here too.
   const canEdit = useOpenPLCStore((s) => s.workspace.canEdit)
+  const isEditingLocked = useIsEditingLocked()
 
   // Runtime User Management is only meaningful while connected to a runtime
   // (it reads/writes the runtime's account list over the authenticated API)
@@ -110,15 +117,19 @@ const Project = () => {
     const tabToBeCreated = { name, path, elementType, configuration: tabConfig }
     updateTabs(tabToBeCreated)
 
-    const editor = getEditorFromEditors(tabToBeCreated.name)
-    if (!editor) {
-      const model = CreateEditorObjectFromTab(tabToBeCreated)
-      addModel(model)
-      setEditor(model)
-      return
-    }
-    addModel(editor)
-    setEditor(editor)
+    const existing = getEditorFromEditors(tabToBeCreated.name)
+    const fresh = CreateEditorObjectFromTab(tabToBeCreated)
+    // The editor cache is keyed by display name alone, so an element rebuilt under the same
+    // name (a module removed and added again) would reopen the old model. Any identity field
+    // that disagrees with the fresh model marks the cached one stale.
+    const existingMeta = existing === null ? null : new Map<string, unknown>(Object.entries(existing.meta))
+    const stale =
+      existing !== null &&
+      (existing.type !== fresh.type || Object.entries(fresh.meta).some(([k, v]) => existingMeta?.get(k) !== v))
+    if (stale) removeModel(tabToBeCreated.name)
+    const model = existing !== null && !stale ? existing : fresh
+    addModel(model)
+    setEditor(model)
   }
 
   const [isEditing, setIsEditing] = useState(false)
@@ -176,7 +187,7 @@ const Project = () => {
           id='project-name-container'
           className='flex h-8 w-full flex-1 cursor-default select-none items-center justify-start gap-1 rounded-lg bg-neutral-100 px-1.5 py-[1px] dark:bg-brand-dark'
           onClick={() => {
-            if (canEdit && !isRenaming) setIsEditing(true)
+            if (canEdit && !isRenaming && !isEditingLocked) setIsEditing(true)
           }}
         >
           <div className='flex-shrink-0'>
@@ -514,6 +525,51 @@ const Project = () => {
             </ProjectTreeBranch>
           )}
 
+          {(projectCaps.hasHmi || projectCaps.hasHmiWidgets) && hmi && (
+            <ProjectTreeBranch branchTarget='hmi'>
+              {projectCaps.hasHmi && (
+                <ProjectTreeLeaf
+                  leafLang='hmiSettings'
+                  leafType='hmi-settings'
+                  label={HMI_SETTINGS_TAB_NAME}
+                  onClick={() => openHmiSettings()}
+                />
+              )}
+              {(projectCaps.hasHmi ? hmi.screens : []).map((screen) => (
+                <ProjectTreeLeaf
+                  key={`screen-${screen.name}`}
+                  leafLang='hmiScreen'
+                  leafType='hmi-screen'
+                  label={screen.name}
+                  highlightQuery={searchQuery}
+                  onClick={() =>
+                    handleCreateTab({
+                      name: screen.name,
+                      path: `/hmi/${screen.name}`,
+                      elementType: { type: 'hmi-screen' },
+                    })
+                  }
+                />
+              ))}
+              {hmi.widgets.map((widget) => (
+                <ProjectTreeLeaf
+                  key={`widget-${widget.name}`}
+                  leafLang='hmiWidget'
+                  leafType='hmi-widget'
+                  label={widget.name}
+                  highlightQuery={searchQuery}
+                  onClick={() =>
+                    handleCreateTab({
+                      name: widget.name,
+                      path: `/hmi/widgets/${widget.name}`,
+                      elementType: { type: 'hmi-widget' },
+                    })
+                  }
+                />
+              ))}
+            </ProjectTreeBranch>
+          )}
+
           {/* Project Servers tree branch — gated by project type only.
            *  The Servers branch must remain visible on platforms that
            *  lack local serial ports (e.g. orchestrator-only / web
@@ -568,24 +624,81 @@ const Project = () => {
                         })
                       }
                     >
-                      {device.ethercatConfig?.devices?.map((child) => (
-                        <ProjectTreeLeaf
-                          key={child.id}
-                          leafLang={child.cia402?.enabled ? 'softMotionDrive' : 'ethercatDevice'}
-                          leafType='ethercat-device'
-                          busName={device.name}
-                          deviceId={child.id}
-                          label={child.name}
-                          highlightQuery={searchQuery}
-                          onClick={() =>
-                            handleCreateTab({
-                              name: child.name,
-                              path: `/devices/remote/${device.name}/devices/${child.id}`,
-                              elementType: { type: 'ethercat-device', busName: device.name, deviceId: child.id },
-                            })
-                          }
-                        />
-                      ))}
+                      {device.ethercatConfig?.devices?.map((child) => {
+                        // A modular coupler expands to show its slot modules.
+                        // isModularCoupler is set at import time from the ESI's <Slots>
+                        // block; existing modules make the coupler expandable even when
+                        // the flag is missing (older projects).
+                        const isModular = child.isModularCoupler === true || (child.modules?.length ?? 0) > 0
+                        if (isModular) {
+                          return (
+                            <ProjectTreeExpandableLeaf
+                              key={child.id}
+                              leafLang='ethercatDevice'
+                              leafType='ethercat-device'
+                              label={child.name}
+                              highlightQuery={searchQuery}
+                              onClick={() =>
+                                handleCreateTab({
+                                  name: child.name,
+                                  path: `/devices/remote/${device.name}/devices/${child.id}`,
+                                  elementType: { type: 'ethercat-device', busName: device.name, deviceId: child.id },
+                                })
+                              }
+                            >
+                              {(child.modules ?? [])
+                                .slice()
+                                .sort((a, b) => a.slot - b.slot)
+                                .map((module) => (
+                                  <ProjectTreeLeaf
+                                    key={module.id}
+                                    leafLang='ethercatDevice'
+                                    // Must be 'ethercat-module', not 'ethercat-device' —
+                                    // the tree's Delete action keys off leafType to
+                                    // choose between `deleteModule` (one slot) and
+                                    // `delete` (the whole coupler).
+                                    leafType='ethercat-module'
+                                    busName={device.name}
+                                    deviceId={child.id}
+                                    moduleId={module.id}
+                                    label={`Slot ${module.slot} — ${module.name}`}
+                                    highlightQuery={searchQuery}
+                                    onClick={() =>
+                                      handleCreateTab({
+                                        name: `${child.name}/${module.name}`,
+                                        path: `/devices/remote/${device.name}/devices/${child.id}/modules/${module.id}`,
+                                        elementType: {
+                                          type: 'ethercat-module',
+                                          busName: device.name,
+                                          deviceId: child.id,
+                                          moduleId: module.id,
+                                        },
+                                      })
+                                    }
+                                  />
+                                ))}
+                            </ProjectTreeExpandableLeaf>
+                          )
+                        }
+                        return (
+                          <ProjectTreeLeaf
+                            key={child.id}
+                            leafLang={child.cia402?.enabled ? 'softMotionDrive' : 'ethercatDevice'}
+                            leafType='ethercat-device'
+                            busName={device.name}
+                            deviceId={child.id}
+                            label={child.name}
+                            highlightQuery={searchQuery}
+                            onClick={() =>
+                              handleCreateTab({
+                                name: child.name,
+                                path: `/devices/remote/${device.name}/devices/${child.id}`,
+                                elementType: { type: 'ethercat-device', busName: device.name, deviceId: child.id },
+                              })
+                            }
+                          />
+                        )
+                      })}
                     </ProjectTreeExpandableLeaf>
                   ) : (
                     <ProjectTreeLeaf

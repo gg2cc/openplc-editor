@@ -1,12 +1,13 @@
 import { memo, useEffect, useRef, useState } from 'react'
 
-import { useOpenPLCStore } from '../../../../store'
+import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../../store'
 import { cn } from '../../../../utils/cn'
 import { useBoundPou } from '../../../_features/[workspace]/editor/graphical/active-context'
 import { HighlightedTextArea } from '../../highlighted-textarea'
 import { FBDBlockAutoComplete } from './autocomplete'
 import { CustomHandle } from './handle'
 import { ConnectorSVGComponent, ContinuationSVGComponent } from './svg'
+import { FBD_MONO_CLASS } from './utils/block-style'
 import {
   CONNECTION_ELEMENT_HEIGHT,
   CONNECTION_ELEMENT_WIDTH,
@@ -17,6 +18,7 @@ import { BasicNodeData, ConnectionProps } from './utils/types'
 import { getFBDPouVariablesRungNodeAndEdges } from './utils/utils'
 
 const ConnectionElement = (block: ConnectionProps) => {
+  const store = useOpenPLCStoreApi()
   const { id, data, selected, type } = block
   const pouName = useBoundPou()
   const updateModelFBD = useOpenPLCStore((state) => state.editorActions.updateModelFBD)
@@ -61,7 +63,7 @@ const ConnectionElement = (block: ConnectionProps) => {
    * Update inputError state when the variable is updated
    */
   useEffect(() => {
-    const { fbdFlows } = useOpenPLCStore.getState()
+    const { fbdFlows } = store.getState()
     const { rung, node: connectionNode } = getFBDPouVariablesRungNodeAndEdges(pouName, pous, fbdFlows, {
       nodeId: id,
     })
@@ -91,7 +93,7 @@ const ConnectionElement = (block: ConnectionProps) => {
   const handleSubmitConnectionValueOnTextareaBlur = (connectionName?: string) => {
     const connectionNameToSubmit = connectionName || connectionValue
 
-    const { fbdFlows } = useOpenPLCStore.getState()
+    const { fbdFlows } = store.getState()
     const {
       pou,
       rung,
@@ -172,10 +174,10 @@ const ConnectionElement = (block: ConnectionProps) => {
             className={cn('flex w-full flex-row items-center')}
           >
             <HighlightedTextArea
-              textAreaClassName={cn('text-center placeholder:text-center text-xs leading-3', {
+              textAreaClassName={cn('text-center placeholder:text-center text-xs leading-3', FBD_MONO_CLASS, {
                 'text-red-500': inputError,
               })}
-              highlightClassName={cn('text-center placeholder:text-center text-xs leading-3', {})}
+              highlightClassName={cn('text-center placeholder:text-center text-xs leading-3', FBD_MONO_CLASS, {})}
               scrollableIndicatorClassName={cn({
                 '-right-2': data.variant === 'continuation',
                 '-left-2': data.variant === 'connector',

@@ -30,6 +30,8 @@ export interface ProjectResponse {
     rawLoadedFiles?: Record<string, string>
     /** Gates backend writes only, not local editing/simulation. Absent means `true`. */
     canEdit?: boolean
+    /** Save before a build. Only a partner session that asked for it off sends `false`; absent means `true`. */
+    autoSaveOnBuild?: boolean
     /** `null` means none exists; absent means this adapter doesn't expose READMEs. */
     readme?: string | null
     /** Converted from a pending PLCopen import; the caller must save immediately to clear the marker. */
@@ -61,6 +63,8 @@ export interface WriteProjectFiles {
   remoteDeviceFiles: RawProjectFile[]
   /** `datatypes/<Name>.dt`, one ST `TYPE…END_TYPE` declaration per file. */
   dataTypeFiles: RawProjectFile[]
+  /** `hmi/<Name>.st`, `hmi/widgets/<Name>.st` and `hmi/settings.json`. */
+  hmiFiles: RawProjectFile[]
   /** Relative paths to delete from disk (e.g. 'pous/programs/OldPou.st') */
   deletions: string[]
 }
@@ -81,6 +85,7 @@ export const WriteProjectFilesSchema = z.object({
   serverFiles: z.array(RawProjectFileSchema),
   remoteDeviceFiles: z.array(RawProjectFileSchema),
   dataTypeFiles: z.array(RawProjectFileSchema),
+  hmiFiles: z.array(RawProjectFileSchema),
   deletions: z.array(z.string()),
 }) satisfies z.ZodType<WriteProjectFiles>
 
@@ -138,8 +143,12 @@ export interface RawProjectFiles {
     remoteDeviceFiles: RawProjectFile[]
     /** One ST `TYPE…END_TYPE` declaration each. Empty on projects that predate the format. */
     dataTypeFiles: RawProjectFile[]
+    /** HMI files (see `src/middleware/shared/utils/hmi/project-files.ts`); empty when the project has no HMI. */
+    hmiFiles: RawProjectFile[]
     /** See {@link ProjectResponse.data.canEdit}. */
     canEdit?: boolean
+    /** See {@link ProjectResponse.data.autoSaveOnBuild}. */
+    autoSaveOnBuild?: boolean
     /** See {@link ProjectResponse.data.readme}. */
     readme?: string | null
     /** Set only when the directory is a bare pending-import marker instead of a normal project. */
@@ -346,7 +355,11 @@ export interface ProjectPort {
 
   pickPlcopenImportFile(): Promise<{ success: boolean; content?: string; error?: string }>
 
-  exportPlcopenFile(defaultFileName: string, xml: string): Promise<{ success: boolean; error?: string }>
+  /** `canceled` distinguishes a dismissed save dialog from a write failure. */
+  exportPlcopenFile(
+    defaultFileName: string,
+    xml: string,
+  ): Promise<{ success: boolean; canceled?: boolean; error?: string }>
 
   /** `canceled` distinguishes a dismissed save dialog from a write failure. */
   exportPdfFile(

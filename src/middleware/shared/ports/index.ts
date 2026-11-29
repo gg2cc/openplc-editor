@@ -55,6 +55,7 @@ export type {
   AITelemetryEventName,
 } from './ai-port'
 export type { CompilerPort } from './compiler-port'
+export type { ConfiguratorPort, ConfiguratorSnapshot } from './configurator-port'
 export type { DebuggerPort } from './debugger-port'
 export type { DevicePort } from './device-port'
 export type { NavigationPort, NavigationSearch } from './navigation-port'
@@ -141,7 +142,7 @@ export {
 } from './plc-schemas'
 
 // --- Port parameter/result types ---
-export type { CompileProgramArgs, DebugCompileArgs, ExportXmlArgs } from './compiler-port'
+export type { CompileProgramArgs, DebugCompileArgs } from './compiler-port'
 export type { OrchestratorDevice, OrchestratorInfo } from './orchestrator-port'
 export type {
   CreatePouParams,
@@ -150,6 +151,7 @@ export type {
   RenamePouParams,
   WriteProjectFiles,
 } from './project-port'
+export type { RawHttpReply, RuntimeLicenseMechanisms } from './runtime-license-mechanisms'
 export type {
   CompilationStatusResult,
   CreateUserParams,
@@ -158,6 +160,9 @@ export type {
   DiscoveredRuntimeDevice,
   LoginParams,
   LoginResult,
+  RuntimeHardwareIdResult,
+  RuntimeLicenseSyncResult,
+  RuntimeLicenseUploadOutcome,
   RuntimeLogsResult,
   RuntimeProjectSnapshotMetadata,
   RuntimeStatusResult,

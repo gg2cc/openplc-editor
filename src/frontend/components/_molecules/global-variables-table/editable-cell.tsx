@@ -1,5 +1,6 @@
 import * as PrimitivePopover from '@radix-ui/react-popover'
 import { useAliasRegistry } from '@root/frontend/hooks/use-alias-registry'
+import { useIsEditingLocked } from '@root/frontend/hooks/use-editing-lock'
 import { useProjectAliasBindings } from '@root/frontend/hooks/use-project-alias-bindings'
 import { isLiteralLocation } from '@root/middleware/shared/utils/iec-address/registry'
 import type { CellContext, RowData } from '@tanstack/react-table'
@@ -7,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { PLCGlobalVariable } from '../../../../middleware/shared/ports/types'
 import { pinSelectors, remoteDeviceSelectors, vendorIoSelectors } from '../../../hooks/use-store-selectors'
-import { useOpenPLCStore } from '../../../store'
+import { useOpenPLCStore, useOpenPLCStoreApi } from '../../../store'
 import type { ProjectResponse } from '../../../store/slices/project'
 import { elementNameCollision } from '../../../store/slices/shared/name-collision'
 import { cn } from '../../../utils/cn'
@@ -52,10 +53,13 @@ const EditableNameCell = ({
   row: { index },
   column: { id },
   table,
-  editable = true,
+  editable: editableProp = true,
   skipReferenceImpact = false,
   isResourceGlobal = true,
 }: IEditableCellProps) => {
+  const isEditingLocked = useIsEditingLocked()
+  const editable = editableProp && !isEditingLocked
+  const store = useOpenPLCStoreApi()
   const initialValue = getValue<string>()
   const { toast } = useToast()
 
@@ -100,7 +104,7 @@ const EditableNameCell = ({
     }
 
     if (isResourceGlobal) {
-      const collision = elementNameCollision(useOpenPLCStore.getState(), newName, 'resource-global', oldName)
+      const collision = elementNameCollision(store.getState(), newName, 'resource-global', oldName)
       if (collision) {
         toast({ title: 'Variable already exists', description: collision, variant: 'fail' })
         setCellValue(oldName)
@@ -204,8 +208,10 @@ const EditableDocumentationCell = ({
   row: { index },
   column: { id },
   table,
-  editable = true,
+  editable: editableProp = true,
 }: IEditableCellProps) => {
+  const isEditingLocked = useIsEditingLocked()
+  const editable = editableProp && !isEditingLocked
   const initialValue = getValue<string | undefined>()
 
   const [cellValue, setCellValue] = useState(initialValue ?? '')
@@ -255,8 +261,10 @@ const EditableInitialValueCell = ({
   row: { index },
   column: { id },
   table,
-  editable = true,
+  editable: editableProp = true,
 }: IEditableCellProps) => {
+  const isEditingLocked = useIsEditingLocked()
+  const editable = editableProp && !isEditingLocked
   const initialValue = getValue<string>()
 
   const { searchQuery } = useOpenPLCStore()
@@ -308,8 +316,10 @@ const EditableLocationCell = ({
   row: { index, original },
   column: { id },
   table,
-  editable = true,
+  editable: editableProp = true,
 }: IEditableCellProps) => {
+  const isEditingLocked = useIsEditingLocked()
+  const editable = editableProp && !isEditingLocked
   const initialValue = getValue<string>()
   const { toast } = useToast()
 

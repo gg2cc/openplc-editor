@@ -15,6 +15,8 @@
  * read React Flow's `nodes`/`edges` directly.
  */
 
+import { isLdVariableNode, ldSinkBuckets } from '@root/middleware/shared/utils/ladder-layout'
+
 import { extractModifier } from '../core/modifiers'
 import {
   computePaths,
@@ -41,7 +43,7 @@ import {
   contactModifierFromVariant,
   type VariableData,
 } from './narrow'
-import type { RFBody, RFEdge, RFNode, RFRung } from './types'
+import type { RFBody, RFEdge, RFNode } from './types'
 
 /**
  * A variable the walker synthesises during emission that the caller
@@ -95,23 +97,11 @@ interface WalkerState {
   /** Connector expressions cached by name, consumed by continuation
    *  visits later in the same rung (FBD-only). */
   connectorExprs: Map<string, ProgramChunk[]>
-  /** Cumulative Y-offset per node id — mirrors how `ladder-xml.ts`
-   *  globalises rung positions when it serialises React Flow into
-   *  PLCOpen XML (each rung's `reactFlowViewport[1]` height adds to
-   *  the running offset).  Used to position-sort sinks across rungs
-   *  in the same coordinate space the python oracle sees. */
-  yOffset: Map<string, number>
+  /** Connector names whose upstream walk is in progress — detects a loop of pairs with no block in it. */
+  resolvingConnectors: Set<string>
   warnings: string[]
   /** Pin types from computeConnectionTypes; empty without a TypeContext. */
   connTypes: Map<string, string>
-}
-
-function rungHeight(rung: RFRung): number {
-  const vp = rung.reactFlowViewport
-  if (Array.isArray(vp) && typeof vp[1] === 'number' && Number.isFinite(vp[1])) {
-    return vp[1]
-  }
-  return 0
 }
 
 /**
@@ -133,23 +123,6 @@ function locId(node: RFNode): number | string {
   }
   if (typeof raw === 'number' && Number.isInteger(raw)) return raw
   return node.id
-}
-
-/**
- * True for any node that holds a variable reference — covers both
- * vocabularies the editor produces:
- *   - 'variable' with `data.variant` of 'input'/'output'/'inout' (LD
- *     bodies + the older FBD shape used by per-case fixtures)
- *   - 'input-variable' / 'output-variable' / 'inout-variable' (modern
- *     FBD bodies as harvested from real projects)
- */
-function isVariableNode(node: RFNode): boolean {
-  return (
-    node.type === 'variable' ||
-    node.type === 'input-variable' ||
-    node.type === 'output-variable' ||
-    node.type === 'inout-variable'
-  )
 }
 
 /* ─────────────────────────── public entry ───────────────────────────────── */
@@ -174,7 +147,7 @@ export function emitLdBody(body: RFBody, typeContext?: TypeContext): EmitResult 
     consumersByBlock: new Map(),
     emittedSinks: new Set(),
     connectorExprs: new Map(),
-    yOffset: new Map(),
+    resolvingConnectors: new Set(),
     warnings: [],
     connTypes: typeContext ? computeConnectionTypes(body, typeContext) : new Map(),
   }
@@ -186,7 +159,6 @@ export function emitLdBody(body: RFBody, typeContext?: TypeContext): EmitResult 
   // in a later rung but must emit before unordered work earlier in the
   // body.  Each rung's local Y coords are shifted by the cumulative
   // viewport heights of earlier rungs (matches `ladder-xml.ts`:612).
-  let cumulativeYOffset = 0
   for (const rung of body.rungs) {
     for (const node of rung.nodes) {
       if (state.byId.has(node.id)) {
@@ -195,7 +167,6 @@ export function emitLdBody(body: RFBody, typeContext?: TypeContext): EmitResult 
       state.byId.set(node.id, node)
       state.incoming.set(node.id, [])
       state.outgoing.set(node.id, [])
-      state.yOffset.set(node.id, cumulativeYOffset)
     }
     for (const edge of rung.edges) {
       const targetBucket = state.incoming.get(edge.target)
@@ -203,53 +174,9 @@ export function emitLdBody(body: RFBody, typeContext?: TypeContext): EmitResult 
       const sourceBucket = state.outgoing.get(edge.source)
       if (sourceBucket !== undefined) sourceBucket.push(edge)
     }
-    cumulativeYOffset += rungHeight(rung)
   }
 
-  // Collect sinks across the body.  A sink is any instance that
-  // appears in the body iteration sweep (mirrors PLCGenerator.py's
-  // generate-instances loop):
-  //   - coils, outVariables, inOutVariables — write targets
-  //   - blocks (idempotent via `emittedBlocks`; ensures cascaded
-  //     blocks get their call site regardless of consumer chain)
-  //   - connectors — cache their upstream expression for later
-  //     continuation visits.
-  //
-  // Empty-name variables are dropped to match `ladder-xml.ts`:602, which
-  // filters them out of the PLCOpen serialization the oracle consumes.
-  // Those nodes represent dangling block outputs the user never wired
-  // to a real variable.
-  const sinks: RFNode[] = []
-  for (const rung of body.rungs) {
-    for (const node of rung.nodes) {
-      if (node.type === 'coil') {
-        if (asCoilData(node.data)?.variable) sinks.push(node)
-      } else if (isVariableNode(node)) {
-        const data = asVariableData(node.data)
-        if (data === null || data.variable === '') continue
-        if (data.variant === 'output' || data.variant === 'inout') sinks.push(node)
-      } else if (node.type === 'block') {
-        sinks.push(node)
-      } else if (node.type === 'connector') {
-        sinks.push(node)
-      }
-    }
-  }
-
-  // Bucket by executionOrderId: explicit > 0 emits first (sorted
-  // ascending), zero/unset falls back to position sort (Y first
-  // 10-unit tol, then X).  Mirrors `body_emit.ts` in the legacy
-  // walker.  Walks launched from an ordered sink propagate
-  // `order=true` so upstream blocks don't emit eagerly — they emit
-  // at their own iteration step instead.
-  const ordered: RFNode[] = []
-  const others: RFNode[] = []
-  for (const node of sinks) {
-    if (nodeExecutionOrder(node) > 0) ordered.push(node)
-    else others.push(node)
-  }
-  ordered.sort((a, b) => nodeExecutionOrder(a) - nodeExecutionOrder(b))
-  others.sort((a, b) => compareNodePosition(state, a, b))
+  const { ordered, others } = ldSinkBuckets(body.rungs)
 
   // Index each block's output-write sinks (coils / output / inOut
   // variables fed solely by that block).  These are emitted right after
@@ -278,24 +205,6 @@ export function emitLdBody(body: RFBody, typeContext?: TypeContext): EmitResult 
   return { bodySt, syntheticVars, warnings: state.warnings }
 }
 
-function nodeExecutionOrder(node: RFNode): number {
-  if (node.type === 'coil') return asCoilData(node.data)?.executionOrder ?? 0
-  if (node.type === 'block') return asBlockData(node.data)?.executionOrder ?? 0
-  if (isVariableNode(node)) return asVariableData(node.data)?.executionOrder ?? 0
-  return 0
-}
-
-function compareNodePosition(state: WalkerState, a: RFNode, b: RFNode): number {
-  const aOff = state.yOffset.get(a.id) ?? 0
-  const bOff = state.yOffset.get(b.id) ?? 0
-  const ax = Math.trunc(a.position.x)
-  const ay = Math.trunc(a.position.y + aOff)
-  const bx = Math.trunc(b.position.x)
-  const by = Math.trunc(b.position.y + bOff)
-  if (Math.abs(ay - by) >= 10) return ay - by
-  return ax - bx
-}
-
 /**
  * If `node` is an output-write sink (coil / output- or inOut-variable)
  * whose value comes solely from a single block, return that block's id.
@@ -305,7 +214,7 @@ function compareNodePosition(state: WalkerState, a: RFNode, b: RFNode): number {
  * sinks, non-block sources, blocks, connectors).
  */
 function blockFedSink(state: WalkerState, node: RFNode): string | null {
-  if (node.type !== 'coil' && !isVariableNode(node)) return null
+  if (node.type !== 'coil' && !isLdVariableNode(node)) return null
   const edges = state.incoming.get(node.id) ?? []
   // Only direct block->sink edges couple; sinks fed through a
   // passthrough node or with extra wires stay on the positional sweep.
@@ -323,14 +232,14 @@ function emitSink(state: WalkerState, node: RFNode): void {
   // concern, applied inside `buildInputArgs` based on the emitting
   // block's eoid.
   if (node.type === 'coil') return emitCoilNode(state, node)
-  if (isVariableNode(node)) {
+  if (isLdVariableNode(node)) {
     const data = asVariableData(node.data)
     if (data?.variant === 'output') return emitOutVariableNode(state, node, data)
     if (data?.variant === 'inout') return emitInOutVariableNode(state, node, data)
     return
   }
   if (node.type === 'block') return emitStandaloneBlock(state, node)
-  if (node.type === 'connector') return emitConnectorNode(state, node)
+  if (node.type === 'connector') emitConnectorNode(state, node)
 }
 
 /**
@@ -537,22 +446,31 @@ function emitInOutVariableNode(state: WalkerState, node: RFNode, data: VariableD
 }
 
 /**
- * Connector emission: walk the connector's single incoming edge,
- * cache the resulting expression chunks under the connector's name
- * for later continuation lookups.  No bytes emitted into
- * `state.program` — the continuation is what surfaces the cached
+ * Connector emission: walk the connector's single incoming edge and
+ * return the resulting expression chunks, caching unordered results
+ * under the connector's name for later continuation lookups.  No bytes
+ * emitted into `state.program` — the continuation is what surfaces the
  * expression at its consumer's call site.
  */
-function emitConnectorNode(state: WalkerState, node: RFNode): void {
+function emitConnectorNode(state: WalkerState, node: RFNode, order = false): ProgramChunk[] | undefined {
   const data = asConnectorData(node.data)
   if (data === null) {
     state.warnings.push(`connector node "${node.id}" has unrecognised data shape`)
-    return
+    return undefined
   }
-  if (state.connectorExprs.has(data.name)) return
-  const paths = pathsFromIncoming(state, node.id, /*order=*/ false)
-  if (paths.length === 0) return
-  state.connectorExprs.set(data.name, pathsToChunks(paths))
+  const cached = state.connectorExprs.get(data.name)
+  if (cached !== undefined) return cached
+  if (state.resolvingConnectors.has(data.name)) {
+    throw new Error(`connector "${data.name}" is fed by its own continuation`)
+  }
+  state.resolvingConnectors.add(data.name)
+  const paths = pathsFromIncoming(state, node.id, order)
+  state.resolvingConnectors.delete(data.name)
+  if (paths.length === 0) return undefined
+  const expr = pathsToChunks(paths)
+  // An ordered walk leaves ordered producers unemitted; caching it would let an unordered consumer skip them.
+  if (!order) state.connectorExprs.set(data.name, expr)
+  return expr
 }
 
 /* ─────────────────────────── standalone block ───────────────────────────── */
@@ -612,7 +530,7 @@ function visitUpstream(state: WalkerState, node: RFNode, edge: RFEdge, order: bo
       // upstream signal.
       return visitCoilPassthrough(state, node, order)
     case 'continuation':
-      return visitContinuation(state, node)
+      return visitContinuation(state, node, order)
     case 'connector':
       // Connectors are sinks, never sources — skip when encountered
       // as an upstream during a back-walk.
@@ -719,7 +637,7 @@ function visitParallel(state: WalkerState, node: RFNode, order: boolean): PathNo
  * been visited yet (iteration order quirk), resolve it eagerly by
  * walking the connector's incoming edge now.
  */
-function visitContinuation(state: WalkerState, node: RFNode): PathNode | undefined {
+function visitContinuation(state: WalkerState, node: RFNode, order: boolean): PathNode | undefined {
   const data = asContinuationData(node.data)
   if (data === null) {
     state.warnings.push(`continuation node "${node.id}" has unrecognised data shape`)
@@ -729,8 +647,8 @@ function visitContinuation(state: WalkerState, node: RFNode): PathNode | undefin
   if (cached !== undefined) return leafNode([...cached])
   const connector = findConnectorByName(state, data.name)
   if (connector !== undefined) {
-    emitConnectorNode(state, connector)
-    const resolved = state.connectorExprs.get(data.name)
+    // `order` passes through so an ordered consumer does not pull an ordered producer ahead of its turn.
+    const resolved = emitConnectorNode(state, connector, order)
     if (resolved !== undefined) return leafNode([...resolved])
   }
   state.warnings.push(`continuation "${data.name}" has no matching connector`)

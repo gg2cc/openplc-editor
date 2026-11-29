@@ -104,6 +104,16 @@ const CreateEtherCATDeviceEditor = (name: string, busName: string, deviceId: str
   meta: { name, busName, deviceId },
 })
 
+const CreateEtherCATModuleEditor = (
+  name: string,
+  busName: string,
+  deviceId: string,
+  moduleId: string,
+): EditorModel => ({
+  type: 'plc-ethercat-module',
+  meta: { name, busName, deviceId, moduleId },
+})
+
 const CreateServerEditor = (
   name: string,
   protocol: 'modbus-tcp' | 's7comm' | 'ethernet-ip' | 'opcua',
@@ -115,6 +125,11 @@ const CreateServerEditor = (
 const CreateVendorScreenEditor = (name: string, screenName: string): EditorModel => ({
   type: 'plc-vendor-screen',
   meta: { name, screenName },
+})
+
+const CreateDiagnosticsEditor = (name = 'I/O Image Diagnostics'): EditorModel => ({
+  type: 'plc-diagnostics',
+  meta: { name },
 })
 
 const CreatePackageManagerEditor = (name = 'Package Manager'): EditorModel => ({
@@ -177,6 +192,19 @@ const CreateGlobalVariableListEditor = (name: string): EditorModel => ({
   structure: { display: 'table', selectedRow: '-1', description: '' },
 })
 
+/** Tab and file-registry name of HMI Settings; not an identifier, so no screen or POU can take it. */
+const HMI_SETTINGS_TAB_NAME = 'HMI Settings'
+
+const CreateHmiEditor = (name: string, kind: 'screen' | 'widget'): EditorModel => ({
+  type: 'plc-hmi',
+  meta: { name, kind },
+})
+
+const CreateHmiSettingsEditor = (name = HMI_SETTINGS_TAB_NAME): EditorModel => ({
+  type: 'plc-hmi-settings',
+  meta: { name },
+})
+
 const CreateEditorObjectFromTab = (tab: TabsProps): EditorModel => {
   const { elementType, name } = tab
   switch (elementType.type) {
@@ -198,10 +226,14 @@ const CreateEditorObjectFromTab = (tab: TabsProps): EditorModel => {
       return CreateRemoteDeviceEditor(name, elementType.protocol)
     case 'ethercat-device':
       return CreateEtherCATDeviceEditor(name, elementType.busName, elementType.deviceId)
+    case 'ethercat-module':
+      return CreateEtherCATModuleEditor(name, elementType.busName, elementType.deviceId, elementType.moduleId)
     case 'server':
       return CreateServerEditor(name, elementType.protocol)
     case 'vendor-screen':
       return CreateVendorScreenEditor(name, elementType.screenName)
+    case 'diagnostics':
+      return CreateDiagnosticsEditor(name)
     case 'package-manager':
       return CreatePackageManagerEditor(name)
     case 'library-manager':
@@ -214,16 +246,26 @@ const CreateEditorObjectFromTab = (tab: TabsProps): EditorModel => {
       return CreatePersistentStorageEditor(name)
     case 'diff-viewer':
       return CreateDiffViewerEditor(name, elementType.filePath)
+    case 'hmi-screen':
+      return CreateHmiEditor(name, 'screen')
+    case 'hmi-widget':
+      return CreateHmiEditor(name, 'widget')
+    case 'hmi-settings':
+      return CreateHmiSettingsEditor(name)
   }
 }
 
 export {
   CreateDeviceEditor,
+  CreateDiagnosticsEditor,
   CreateDiffViewerEditor,
   CreateEditorModelObject,
   CreateEditorObjectFromTab,
   CreateEtherCATDeviceEditor,
+  CreateEtherCATModuleEditor,
   CreateGlobalVariableListEditor,
+  CreateHmiEditor,
+  CreateHmiSettingsEditor,
   CreateLibraryManagerEditor,
   CreateLibraryManifestEditor,
   CreatePackageManagerEditor,
@@ -235,5 +277,6 @@ export {
   CreateServerEditor,
   CreateUserManagementEditor,
   CreateVendorScreenEditor,
+  HMI_SETTINGS_TAB_NAME,
   LIBRARY_MANIFEST_TAB_NAME,
 }

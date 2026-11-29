@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Autonomy®
 /*
 modbus_types.h - Shared type/constant declarations for the OpenPLC Modbus slave
-Copyright (C) 2022 OpenPLC - Thiago Alves
 
 Pure declarations only (enums, MBinfo, frame-size constants, status codes,
 bit helpers). No storage, no functions — every Modbus TU includes this so the
@@ -78,22 +79,17 @@ protocol, transport, register and debug layers agree on the same contracts.
 // programming lock is engaged. Not an error code, because the editor keeps
 // asking for a few seconds while the user clears the lock at the device.
 #define MB_REFUSED_LOCKED                0x6C
+// MB_FC_PROVISION_BOARD_ID only: refused because the board already has an ID
+// (factory ID or a generated one already stored).
+#define MB_BOARD_ID_TAKEN                0x88
 
-//Modbus registers struct
+// Modbus registers struct
+// What a Modbus slave is, on this firmware: an id. The register banks that used
+// to live here are gone -- every FC addresses the process image directly, so
+// the values have one home (the IEC program's variables) instead of two, and
+// there is nothing left to keep in step between them.
 struct MBinfo {
     uint8_t slaveid;
-    uint16_t *holding;
-    uint8_t holding_size;
-    uint32_t *dint_memory;
-    uint8_t dint_memory_size;
-    uint64_t *lint_memory;
-    uint8_t lint_memory_size;
-    uint8_t *coils;
-    uint8_t coils_size;
-    uint16_t *input_regs;
-    uint8_t input_regs_size;
-    uint8_t *input_status;
-    uint8_t input_status_size;
 };
 
 //Function Codes
@@ -119,6 +115,12 @@ enum {
     MB_FC_PLC_SET_STATE       = 0x4B, // Set the runtime run/stop state
     MB_FC_REBOOT_BOOTLOADER   = 0x4C, // Reboot the device into its firmware bootloader (magic-guarded)
     MB_FC_GET_LOCK_STATE      = 0x4D, // Read the device's programming-lock state (read-only)
+    // Store a generated board ID once (write-once).
+    MB_FC_PROVISION_BOARD_ID  = 0x4E,
+#ifdef HMI_TEST_READOUT
+    MB_FC_HMI_GET_DL          = 0x4F, // Tests only: read the HMI's current display list in chunks
+    MB_FC_HMI_GET_STATS       = 0x50, // Tests only: read the HMI task's counters
+#endif
 };
 
 //Exception Codes

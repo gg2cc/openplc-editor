@@ -5,7 +5,17 @@
   "asarUnpack": "**\\*.{node,dll}",
   "generateUpdatesFilesForAllChannels": true,
   "files": ["dist", "node_modules", "package.json"],
+  "beforePack": "scripts/before-pack-debug-seam.js",
+  "afterPack": "scripts/mac-inject-local-network-usage.js",
   "afterSign": "scripts/notarize.js",
+  "electronFuses": {
+    "runAsNode": false,
+    "enableNodeOptionsEnvironmentVariable": false,
+    "enableNodeCliInspectArguments": false,
+    "enableEmbeddedAsarIntegrityValidation": true,
+    "onlyLoadAppFromAsar": true,
+    "resetAdHocDarwinSignature": true
+  },
   "directories": {
     "app": "release/app",
     "buildResources": "assets",
@@ -20,6 +30,40 @@
     {
       "from": "./node_modules/strucpp/libs",
       "to": "./strucpp/libs"
+    },
+    {
+      "from": "./vendor/hmi-widgets",
+      "to": "./hmi-widgets"
+    },
+    {
+      "from": "./release/yowasp-clang",
+      "to": "./yowasp-clang",
+      "filter": ["package.json", "README.md", "gen/**"]
+    },
+    {
+      "from": "./third-party-licenses/yowasp-clang",
+      "to": "./yowasp-clang/licenses"
+    },
+    {
+      "from": "./release/hmi-objects",
+      "to": "./hmi-objects"
+    },
+    {
+      "from": "./node_modules/@wasmer/sdk",
+      "to": "./wasmer-sdk",
+      "filter": ["package.json", "LICENSE*", "README.md", "dist/**/*.js", "pkg/**"]
+    },
+    {
+      "from": "./vendor/python-runtime",
+      "to": "./python-runtime"
+    },
+    {
+      "from": "./python-runtime.json",
+      "to": "./python-runtime/python-runtime.json"
+    },
+    {
+      "from": "./third-party-licenses/python-runtime",
+      "to": "./python-runtime/licenses"
     }
   ],
   "mac": {
@@ -39,7 +83,8 @@
     },
     "extendInfo": {
       "CFBundleDisplayName": "OpenPLC Editor",
-      "CFBundleName": "OpenPLC Editor"
+      "CFBundleName": "OpenPLC Editor",
+      "NSLocalNetworkUsageDescription": "OpenPLC Editor needs local network access to discover and connect to PLCs on your network."
     },
     "type": "distribution",
     "hardenedRuntime": true,
@@ -83,6 +128,13 @@
       }
     ],
     "artifactName": "${productName}_${version}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": false,
+    "license": "LICENSE",
+    "runAfterFinish": true
   },
   "linux": {
     "extraResources": [

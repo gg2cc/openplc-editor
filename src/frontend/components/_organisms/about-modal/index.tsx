@@ -38,7 +38,7 @@ const AboutModal = () => {
   const description = 'Huiz AMR IDE for the Runtime, compliant with the IEC 61131-3 international standard.'
   const copyrightYear = new Date().getFullYear()
   const copyright = `\u00A9 ${copyrightYear} Original Copyright Autonomy Logic, Modified version Copyright (c) 2026 Ningbo Huizhen.`
-//   const linkUrl = 'https://autonomylogic.com'
+  const linkUrl = 'https://autonomylogic.com'
 
 //   const handleOpenAboutLink = () => {
 //     void system.openExternalLink(linkUrl)

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Autonomy®
 // Baremetal.ino -- OpenPLC Arduino runtime entry sketch.
 //
 // This is a STATIC sketch -- the same code for every project. It hosts the
@@ -28,6 +30,7 @@
 
 #include "openplc.h"
 #include "defines.h"
+#include "program_md5.h"
 #include "arduino_runtime_glue.h"
 #include "license_gate.h"
 #include "license_store.h"   // license_store_read + LIC_BLOB_SIZE (via license_blob.h)
@@ -43,6 +46,21 @@
 #include "opcua_server.h"
 #include "opcua_log.h"
 #include "s7comm_server.h"   // brings in s7comm_config.h -> S7COMM_ENABLED
+
+// HMI host on the board's panel, present when the build adds it to the library.
+#if defined(__has_include)
+#if __has_include(<hmi_baremetal.h>)
+#include <hmi_baremetal.h>
+#define HMI_ENABLED 1
+#endif
+#endif
+#ifndef HMI_ENABLED
+#define HMI_ENABLED 0
+#endif
+#if HMI_ENABLED && defined(ESP_PLATFORM)
+// Stack of the loop() task, which runs the screens.
+SET_LOOP_TASK_STACK_SIZE(HMI_BM_LOOP_STACK_BYTES);
+#endif
 
 // Network device-discovery responder ("Search" in the editor). Feature-gated so
 // only targets declaring SUPPORTS_UDP_SCAN pull it in; unrelated to Modbus.
@@ -103,11 +121,17 @@ unsigned long scan_cycle;
 unsigned long last_run = 0;
 bool first_cycle = false;
 
-// ---------------------------------------------------------------------------
-// Module includes and external sketch support
-// ---------------------------------------------------------------------------
-#include "arduino_libs.h"
+#if HMI_ENABLED
+// Microsecond clock the HMI schedules its work and raster deadlines with.
+static uint32_t hmi_clock_us(void)
+{
+    return (uint32_t)micros();
+}
+#endif
 
+// ---------------------------------------------------------------------------
+// External sketch support
+// ---------------------------------------------------------------------------
 #ifdef USE_ARDUINO_SKETCH
     #include "ext/arduino_sketch.h"
 #endif
@@ -150,8 +174,8 @@ void setup()
     // follow runtime_bind_located_vars(), because a retained variable may also
     // be located and its storage has to be bound before anything writes to it.
     //
-    // PROGRAM_MD5 is passed from here because the sketch is on defines.h's one
-    // legitimate include path and the glue is not.
+    // PROGRAM_MD5 comes from program_md5.h, which the sketch includes and the
+    // glue does not.
     runtime_retain_init(PROGRAM_MD5);
     runtime_retain_load();
 
@@ -164,36 +188,11 @@ void setup()
     // read RUN and start immediately, as they always have.
     runtime_init_plc_state();
 
-    // -----------------------------------------------------------------------
-    // License gate. Hand the stored license blob to the license-core so it can
-    // verify it and arm its demo timer.
-    //
-    // With no license-core linked, `license_gate_init()` is the weak default in
-    // license_gate_weak.cpp and this whole block is a harmless no-op: actuation
-    // then stays unconditionally allowed, i.e. a board that never had licensing
-    // behaves exactly as before. `millis()` gives the core the same time base the
-    // runtime uses, with no esp_timer dependency.
-    //
-    // THE HARDWARE ANCHOR IS NOT PASSED IN. An earlier design read `UniqueID`
-    // here and handed the bytes over, which made the board's IDENTITY a claim
-    // made by the OPEN firmware: licensing hardware you do not own cost one edit
-    // to this file, substituting the target's anchor. The license-core reads the
-    // silicon itself, inside the closed artifact, so there is nothing here to
-    // substitute. (FC 0x48 still REPORTS the anchor to the editor, so a purchase
-    // can be bound to this board — reporting an identity and asserting one are
-    // different things.)
-    // -----------------------------------------------------------------------
     {
-        // Zero-initialised: on a failed read the core is handed length 0, and a
-        // buffer of indeterminate bytes behind a zero length is the kind of detail
-        // that turns into a hard-to-place bug the first time someone reads past it.
         uint8_t lic_blob[LIC_BLOB_SIZE] = {0};
         size_t  lic_len = 0;
         if (license_store_read(lic_blob, sizeof(lic_blob), &lic_len) != LIC_STORE_OK)
         {
-            // EMPTY / CORRUPT / UNSUPPORTED / any error: nothing usable was read,
-            // so present a zero-length blob. The core's verify rejects it and
-            // starts the demo window; with no core the weak gate ignores the args.
             lic_len = 0;
         }
 
@@ -252,17 +251,21 @@ void setup()
             modbus.slaveid = DEBUG_SLAVE;
         #endif
 
-        init_mbregs(MAX_ANALOG_OUTPUT + MAX_MEMORY_WORD, MAX_MEMORY_DWORD, MAX_MEMORY_LWORD, MAX_DIGITAL_OUTPUT, MAX_ANALOG_INPUT, MAX_DIGITAL_INPUT);
-        mapEmptyBuffers();
     #elif defined(DEBUGGER_ENABLED)
         // Always-on debugger without full Modbus: bring up the serial port and
         // the Modbus RTU framing/slave id ONLY. The debugger reads/writes IEC
-        // variables directly through the strucpp debug table (openplc_debug_*),
-        // so it needs NO operation buffers — init_mbregs()/mapEmptyBuffers() are
-        // deliberately not called here, saving SRAM on small boards.
+        // variables by symbol through the strucpp debug table, so it reaches
+        // every variable whether or not a slot is bound.
         DEBUG_IFACE.begin(DEBUG_BAUD);
         mbconfig_serial_iface(&DEBUG_IFACE, DEBUG_BAUD, -1);
         modbus.slaveid = DEBUG_SLAVE;
+    #endif
+
+    // Outside the transport branch above: the backing belongs to the image, so
+    // whichever protocol addresses located variables needs it, not Modbus
+    // specifically.
+    #if defined(MODBUS_ENABLED) || S7COMM_ENABLED
+        mapEmptyBuffers();
     #endif
 
     // ---- The network, on its own switch ----------------------------------
@@ -328,6 +331,10 @@ void setup()
     (*(volatile uint32_t *)0xE000E010u) = 0x00000007U;           /* SYST_CSR: CLK|TICKINT|EN */
 #endif
 
+    #if HMI_ENABLED
+        hmi_bm_init(hmi_clock_us);
+    #endif
+
     setupCycleDelay(base_tick_ns);
 
     #ifdef USE_ARDUINO_SKETCH
@@ -336,39 +343,54 @@ void setup()
 }
 
 // =============================================================================
-// MAP EMPTY BUFFERS (for Modbus)
+// BACK THE UNBOUND SLOTS
 // =============================================================================
-#ifdef MODBUS_ENABLED
+// Compiled when a protocol that addresses LOCATED variables is enabled. The
+// debugger reaches variables by symbol, so it can never name an unbound slot
+// and a debug-only build saves the SRAM.
+#if defined(MODBUS_ENABLED) || S7COMM_ENABLED
+
+// Storage for slots the program declared no variable for -- the image is a
+// table of pointers into program variables, and those slots have none. Keeps
+// a sized-but-undeclared address usable as scratch. Static so an image too big
+// for the board fails at link rather than at runtime.
+static IEC_BOOL empty_bits[MAX_DIGITAL_INPUT + MAX_DIGITAL_OUTPUT] = {};
+static IEC_UINT empty_words[MAX_ANALOG_INPUT + MAX_ANALOG_OUTPUT] = {};
+#if !defined(__AVR_ATmega328P__) && !defined(__AVR_ATmega168__) && !defined(__AVR_ATmega32U4__) && !defined(__AVR_ATmega16U4__)
+static IEC_UINT  empty_memory_words[MAX_MEMORY_WORD] = {};
+static IEC_UDINT empty_memory_dwords[MAX_MEMORY_DWORD] = {};
+static IEC_ULINT empty_memory_lwords[MAX_MEMORY_LWORD] = {};
+#endif
+
 void mapEmptyBuffers()
 {
     for (int i = 0; i < MAX_DIGITAL_OUTPUT; i++)
     {
         if (bool_output[i/8][i%8] == NULL)
         {
-            bool_output[i/8][i%8] = (IEC_BOOL *)malloc(sizeof(IEC_BOOL));
-            *bool_output[i/8][i%8] = 0;
-        }
-    }
-    for (int i = 0; i < MAX_ANALOG_OUTPUT; i++)
-    {
-        if (int_output[i] == NULL)
-        {
-            int_output[i] = (IEC_UINT *)(modbus.holding + i);
+            bool_output[i/8][i%8] = &empty_bits[i];
         }
     }
     for (int i = 0; i < MAX_DIGITAL_INPUT; i++)
     {
         if (bool_input[i/8][i%8] == NULL)
         {
-            bool_input[i/8][i%8] = (IEC_BOOL *)malloc(sizeof(IEC_BOOL));
-            *bool_input[i/8][i%8] = 0;
+            // Offset past the output half -- one array, two disjoint ranges.
+            bool_input[i/8][i%8] = &empty_bits[MAX_DIGITAL_OUTPUT + i];
+        }
+    }
+    for (int i = 0; i < MAX_ANALOG_OUTPUT; i++)
+    {
+        if (int_output[i] == NULL)
+        {
+            int_output[i] = &empty_words[i];
         }
     }
     for (int i = 0; i < MAX_ANALOG_INPUT; i++)
     {
         if (int_input[i] == NULL)
         {
-            int_input[i] = (IEC_UINT *)(modbus.input_regs + i);
+            int_input[i] = &empty_words[MAX_ANALOG_OUTPUT + i];
         }
     }
     #if !defined(__AVR_ATmega328P__) && !defined(__AVR_ATmega168__) && !defined(__AVR_ATmega32U4__) && !defined(__AVR_ATmega16U4__)
@@ -376,133 +398,37 @@ void mapEmptyBuffers()
         {
             if (int_memory[i] == NULL)
             {
-                int_memory[i] = (IEC_UINT *)(modbus.holding + MAX_ANALOG_OUTPUT + i);
+                int_memory[i] = &empty_memory_words[i];
             }
         }
         for (int i = 0; i < MAX_MEMORY_DWORD; i++)
         {
             if (dint_memory[i] == NULL)
             {
-                dint_memory[i] = (IEC_UDINT *)(modbus.dint_memory + i);
+                dint_memory[i] = &empty_memory_dwords[i];
             }
         }
         for (int i = 0; i < MAX_MEMORY_LWORD; i++)
         {
             if (lint_memory[i] == NULL)
             {
-                lint_memory[i] = (IEC_ULINT *)(modbus.lint_memory + i);
+                lint_memory[i] = &empty_memory_lwords[i];
             }
         }
     #endif
 }
 
+#endif // MODBUS_ENABLED || S7COMM_ENABLED
+
 // =============================================================================
 // MODBUS TASK
 // =============================================================================
+#ifdef MODBUS_ENABLED
+
+// Nothing to synchronise: the FC handlers address the process image directly.
 void modbusTask()
 {
-    // Sync OpenPLC Buffers with Modbus Buffers
-    for (int i = 0; i < MAX_DIGITAL_OUTPUT; i++)
-    {
-        if (bool_output[i/8][i%8] != NULL)
-        {
-            write_discrete(i, COILS, (bool)*bool_output[i/8][i%8]);
-        }
-    }
-    for (int i = 0; i < MAX_ANALOG_OUTPUT; i++)
-    {
-        if (int_output[i] != NULL)
-        {
-            modbus.holding[i] = *int_output[i];
-        }
-    }
-    for (int i = 0; i < MAX_DIGITAL_INPUT; i++)
-    {
-        if (bool_input[i/8][i%8] != NULL)
-        {
-            write_discrete(i, INPUTSTATUS, (bool)*bool_input[i/8][i%8]);
-        }
-    }
-    for (int i = 0; i < MAX_ANALOG_INPUT; i++)
-    {
-        if (int_input[i] != NULL)
-        {
-            modbus.input_regs[i] = *int_input[i];
-        }
-    }
-    #if !defined(__AVR_ATmega328P__) && !defined(__AVR_ATmega168__) && !defined(__AVR_ATmega32U4__) && !defined(__AVR_ATmega16U4__)
-        for (int i = 0; i < MAX_MEMORY_WORD; i++)
-        {
-            if (int_memory[i] != NULL)
-            {
-                modbus.holding[i + MAX_ANALOG_OUTPUT] = *int_memory[i];
-            }
-        }
-        for (int i = 0; i < MAX_MEMORY_DWORD; i++)
-        {
-            if (dint_memory[i] != NULL)
-            {
-                modbus.dint_memory[i] = *dint_memory[i];
-            }
-        }
-        for (int i = 0; i < MAX_MEMORY_LWORD; i++)
-        {
-            if (lint_memory[i] != NULL)
-            {
-                modbus.lint_memory[i] = *lint_memory[i];
-            }
-        }
-    #endif
-
-    // Read changes from clients
     mbtask();
-
-    // Write changes back to OpenPLC Buffers
-    for (int i = 0; i < MAX_DIGITAL_OUTPUT; i++)
-    {
-        if (bool_output[i/8][i%8] != NULL)
-        {
-            *bool_output[i/8][i%8] = get_discrete(i, COILS);
-        }
-    }
-    for (int i = 0; i < MAX_ANALOG_OUTPUT; i++)
-    {
-        if (int_output[i] != NULL)
-        {
-            *int_output[i] = modbus.holding[i];
-        }
-    }
-    #if !defined(__AVR_ATmega328P__) && !defined(__AVR_ATmega168__) && !defined(__AVR_ATmega32U4__) && !defined(__AVR_ATmega16U4__)
-        for (int i = 0; i < MAX_MEMORY_WORD; i++)
-        {
-            if (int_memory[i] != NULL)
-            {
-                *int_memory[i] = modbus.holding[i + MAX_ANALOG_OUTPUT];
-            }
-        }
-        for (int i = 0; i < MAX_MEMORY_DWORD; i++)
-        {
-            if (dint_memory[i] != NULL)
-            {
-                *dint_memory[i] = modbus.dint_memory[i];
-            }
-        }
-        for (int i = 0; i < MAX_MEMORY_LWORD; i++)
-        {
-            if (lint_memory[i] != NULL)
-            {
-                *lint_memory[i] = modbus.lint_memory[i];
-            }
-        }
-    #endif
-
-    // The reverse-copies above (COILS → bool_output, holding → int_output,
-    // memory) write located variables' raw storage directly, clobbering any
-    // debugger force. Re-impose forces here so forcing works while STILL
-    // mirroring Modbus client writes into mapped outputs. (Supersedes the open
-    // PR #719, which made forcing work by deleting the digital reverse-copy —
-    // at the cost of Modbus coil mirroring.)
-    runtime_apply_located_forces();
 }
 #endif
 
@@ -531,8 +457,7 @@ void scheduler()
     #if defined(MODBUS_ENABLED)
         modbusTask();
     #elif defined(DEBUGGER_ENABLED)
-        // Debug-only: poll the serial transport for debugger requests. No buffer
-        // sync (modbusTask's mirror loops) because there are no operation buffers.
+        // Debug-only: poll the serial transport for debugger requests.
         mbtask();
     #endif
 
@@ -551,6 +476,14 @@ void scheduler()
     #if S7COMM_ENABLED
         s7commtask(cycle_slack_us());
     #endif
+
+    #if HMI_ENABLED
+        hmi_bm_task(cycle_slack_us());
+    #endif
+
+    // Protocol writes go to located storage raw, bypassing IECVar::set() and so
+    // clobbering a force. Re-impose after ALL of them, not just Modbus.
+    runtime_apply_located_forces();
 
     if (!first_cycle)
     {
@@ -602,8 +535,10 @@ void loop()
     #if S7COMM_ENABLED
         s7commtask(cycle_slack_us());
     #endif
-
-    #ifdef SIMULATOR_MODE
-    __asm volatile("sleep");
+    #if HMI_ENABLED
+        hmi_bm_task(cycle_slack_us());
     #endif
+
+    // Same repair as in scheduler(): the inter-cycle service writes raw too.
+    runtime_apply_located_forces();
 }

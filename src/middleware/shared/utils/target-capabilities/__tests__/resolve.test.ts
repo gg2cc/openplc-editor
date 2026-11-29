@@ -1,10 +1,11 @@
 import {
+  ALL_ADDRESS_PRODUCERS_ACTIVE,
   ARDUINO_CLI_CAPABILITIES,
   RUNTIME_V3_CAPABILITIES,
   RUNTIME_V4_CAPABILITIES,
   SIMULATOR_CAPABILITIES,
 } from '../presets'
-import { resolveTargetCapabilities } from '../resolve'
+import { resolveAddressProducerCapabilities, resolveTargetCapabilities } from '../resolve'
 import type { TargetCapabilities } from '../types'
 
 describe('resolveTargetCapabilities', () => {
@@ -196,6 +197,60 @@ describe('preset shapes', () => {
   })
 })
 
+describe('resolveAddressProducerCapabilities', () => {
+  it('is permissive when there is no board info at all', () => {
+    // The rule it encodes: an all-false block reads as "this target supports no
+    // producers", which froze every address in the store and would size every
+    // area to zero in the compile-time image sizer.
+    expect(resolveAddressProducerCapabilities(undefined)).toEqual(ALL_ADDRESS_PRODUCERS_ACTIVE)
+  })
+
+  it('is permissive for an entry with neither a capability block nor a known compiler', () => {
+    expect(resolveAddressProducerCapabilities({})).toEqual(ALL_ADDRESS_PRODUCERS_ACTIVE)
+    expect(resolveAddressProducerCapabilities({ compiler: 'something-else' })).toEqual(ALL_ADDRESS_PRODUCERS_ACTIVE)
+  })
+
+  it('is permissive for a capability block that names no producer', () => {
+    // A block declaring only a server has not spoken about producers. Reading
+    // it as authoritative resolved all four to false, which is the all-false
+    // block this resolver exists to avoid.
+    expect(resolveAddressProducerCapabilities({ capabilities: { opcuaServer: true } })).toEqual(
+      ALL_ADDRESS_PRODUCERS_ACTIVE,
+    )
+  })
+
+  it('lets the compiler answer when the block names no producer', () => {
+    const caps = resolveAddressProducerCapabilities({ compiler: 'simulator', capabilities: { opcuaServer: true } })
+    expect(caps.pinMapping).toBe(false)
+    expect(caps.modbusTcpRemote).toBe(true)
+  })
+
+  it('treats a producer declared false as an answer, not as silence', () => {
+    const caps = resolveAddressProducerCapabilities({ capabilities: { pinMapping: false } })
+    expect(caps.pinMapping).toBe(false)
+  })
+
+  it('honours a target that answered, including when it answers all-false', () => {
+    // The difference that matters: a resolved board declaring `pinMapping:
+    // false` must really deactivate pins, so their space frees up and the
+    // still-active producers compact into it.
+    const simulator = resolveAddressProducerCapabilities({ compiler: 'simulator' })
+    expect(simulator.pinMapping).toBe(false)
+    expect(simulator.modbusTcpRemote).toBe(true)
+
+    const arduino = resolveAddressProducerCapabilities({ compiler: 'arduino-cli' })
+    expect(arduino.pinMapping).toBe(true)
+    expect(arduino.modbusTcpRemote).toBe(false)
+  })
+
+  it('honours an explicit capability block even with no compiler', () => {
+    const caps = resolveAddressProducerCapabilities({ capabilities: { pinMapping: true } })
+    expect(caps.pinMapping).toBe(true)
+    // The rest fills in from EMPTY, which is the declared answer here, not silence.
+    expect(caps.ethercat).toBe(false)
+  })
+})
+
 describe('the S7 profile', () => {
   it('is materialised only for a target that can host an S7 server', () => {
     // A profile on a target that cannot host one is noise, and leaving it
@@ -237,5 +292,27 @@ describe('the S7 profile', () => {
     })
     expect(caps.opcua?.maxSessions).toBe(2)
     expect(caps.s7?.maxClients).toBe(2)
+  })
+})
+
+describe('hmiDataWidgets', () => {
+  it('is on for plain Runtime v4 and off for the simulator, Arduino, Runtime v3 and an unknown board', () => {
+    expect(RUNTIME_V4_CAPABILITIES.hmiDataWidgets).toBe(true)
+    expect(resolveTargetCapabilities({ compiler: 'openplc-compiler' }).hmiDataWidgets).toBe(true)
+    expect(resolveTargetCapabilities({ compiler: 'simulator' }).hmiDataWidgets).toBe(false)
+    expect(resolveTargetCapabilities({ compiler: 'arduino-cli' }).hmiDataWidgets).toBe(false)
+    expect(RUNTIME_V3_CAPABILITIES.hmiDataWidgets).toBe(false)
+    expect(resolveTargetCapabilities(undefined).hmiDataWidgets).toBe(false)
+  })
+
+  it('is inherited by a Runtime v4 package device, which can turn it off, and declared by any other board', () => {
+    expect(resolveTargetCapabilities({ compiler: 'openplc-compiler', vpp: true }).hmiDataWidgets).toBe(true)
+    expect(
+      resolveTargetCapabilities({ compiler: 'openplc-compiler', vpp: true, capabilities: { hmiDataWidgets: false } })
+        .hmiDataWidgets,
+    ).toBe(false)
+    expect(
+      resolveTargetCapabilities({ compiler: 'arduino-cli', capabilities: { hmiDataWidgets: true } }).hmiDataWidgets,
+    ).toBe(true)
   })
 })

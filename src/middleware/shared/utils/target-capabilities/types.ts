@@ -139,6 +139,38 @@ export interface S7TargetProfile {
    *  with no authentication, often the right default on a plant network. The
    *  refusal is a proper S7 error, not a dropped connection. */
   writeEnabled: boolean
+
+  /** Mapping types this target's S7 server can address. Bare metal declares an
+   *  array for seven of the fourteen; v4's plugin accepts all. A block naming
+   *  anything else is dropped before the build, not on the device. */
+  buffers: readonly string[]
+}
+
+/**
+ * A display the board drives itself. Buffer sizes left out take the defaults in `hmi-panel.ts`, which
+ * `resolveTargetCapabilities` fills in.
+ */
+export interface HmiPanelCapability {
+  /** Panel width in pixels. */
+  width: number
+  /** Panel height in pixels. */
+  height: number
+  /** Integer UI scale, at least 1. */
+  density: number
+  touch: boolean
+  /** Pixel format the panel takes; the board's HAL converts the RGBA bands to it. */
+  colorFormat: 'rgb565' | 'rgb666' | 'rgb888'
+  /**
+   * The touch panel reports raw readings that need calibrating (resistive panels): the HAL implements
+   * `hmi_panel_read_touch_raw` and `hmi_panel_store_read`/`_write`, and the core's calibration screen maps them.
+   */
+  touchCalibration?: boolean
+  /** Static display-list capacity in bytes. */
+  displayListBytes?: number
+  /** Static glyph cache in bytes. */
+  glyphCacheBytes?: number
+  /** Static band buffer in bytes. */
+  bandBytes?: number
 }
 
 export interface TargetCapabilities {
@@ -201,6 +233,13 @@ export interface TargetCapabilities {
    *  from `DEFAULT_S7_PROFILE`. */
   s7?: S7TargetProfile
 
+  /** The board's local display, or null when it has none. Absent reads as none. */
+  hmi?: HmiPanelCapability | null
+
+  /** The target serves the HMI's heavy data widgets (alarm list, event log): offered in the designer's palette and
+   *  accepted by the HMI build. Declared per device by a VPP; on in the plain Runtime v4 preset. */
+  hmiDataWidgets: boolean
+
   /* ---------------------------------------------------------------
    * Build / runtime behavior
    * --------------------------------------------------------------- */
@@ -209,8 +248,8 @@ export interface TargetCapabilities {
   debuggerTransports: DebuggerTransport[]
 
   /** Python function blocks compile and run on the target (Runtime
-   *  v3 / v4 both support them natively; Simulator compiles them as
-   *  no-op stubs; Arduino-CLI targets reject them at build time). */
+   *  v3 / v4 and the Simulator run them; Arduino-CLI targets reject
+   *  them at build time). */
   pythonFunctionBlocks: boolean
 
   /** Monaco surfaces Arduino API completions when authoring C
@@ -299,3 +338,19 @@ export type AddressProducerCapabilities = Pick<
   TargetCapabilities,
   'pinMapping' | 'vppIo' | 'modbusTcpRemote' | 'ethercat'
 >
+
+/**
+ * The servers a target actually runs — which decides whether their configured
+ * exposure reaches the device at all.
+ *
+ * Separate from `AddressProducerCapabilities` because the two answer different
+ * questions and one is not a superset of the other. A producer PUTS something
+ * at an address; a server PUBLISHES what is already there. The image needs
+ * both, and a target can have either without the other.
+ *
+ * It matters because a server config outlives a target change. Retarget a
+ * project from Runtime v4 to a bare-metal board and `servers` stays in
+ * project.json — it is only hidden in the UI — so without this the `MAX_*`
+ * macros are sized from a slave config that board will never run.
+ */
+export type ServerCapabilities = Pick<TargetCapabilities, 'modbusTcpServer' | 'opcuaServer' | 's7Server' | 's7'>

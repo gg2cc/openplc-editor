@@ -14,7 +14,7 @@ In order to run the development version, clone the repository, and install depen
 You'll need the following tools:
 
 - [Git](https://git-scm.com/)
-- [NodeJS](https://nodejs.org/en/download/), version `>=22 <24`
+- [NodeJS](https://nodejs.org/en/download/), version `22.x`
 
 ### Step by step
 
@@ -31,6 +31,12 @@ cd openplc-editor
 ```bash
 npm install
 ```
+
+`npm install` also fetches the pinned tools named in `binary-versions.json`: STruC++ (into `node_modules/strucpp`) and
+the HMI widget libraries from [openplc-hmi-widgets](https://github.com/Autonomy-Logic/openplc-hmi-widgets) (into
+`vendor/hmi-widgets/`, checked against the pinned SHA-256). `npm run setup:strucpp` and `npm run setup:hmi-widgets`
+fetch each one again. To try a local build of openplc-hmi-widgets instead of the pinned release, point the setup at it:
+`OPENPLC_HMI_WIDGETS_DIR=<openplc-hmi-widgets>/dist npm run setup:hmi-widgets`.
 
 - Run the development script
 
@@ -192,3 +198,7 @@ Go to [issues](https://github.com/Autonomy-Logic/openplc-editor/issues) page to 
 ## 在线更新 strucpp
 1, 修改 openplc-editor/binary-versions.json 期望的版本
 2, cd /home/ld/OpenPLC/openplc-editor && npm run setup:strucpp
+## License
+The OpenPLC Editor is licensed under the GPLv3 (see [LICENSE](LICENSE)).
+The baremetal runtime the editor builds into microcontroller firmware is dual-licensed: GPLv3 or a commercial licence. If you are using it in a commercial setting, you may need a commercial licence. Licences can be bought from the OpenPLC Editor (desktop or web) when you upload a program to the device.
+Contributions require agreeing to the [Contributor License Agreement](CLA.md) by ticking its checkbox on the pull request; see [CONTRIBUTING.md](CONTRIBUTING.md).
