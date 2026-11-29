@@ -834,7 +834,7 @@ const CanDeviceEditor = () => {
                 min={1}
                 max={4}
                 value={hw.sjw ?? 1}
-                onChange={(e) => handleHwChange('sjw', parseInt(e.target.value, 10) || 1)}
+                onChange={(e) => handleHwChange('sjw', Math.min(4, parseInt(e.target.value, 10) || 1))}
                 className={inputStyles}
               />
             </div>
