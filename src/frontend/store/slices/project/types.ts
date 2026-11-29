@@ -29,6 +29,7 @@ import type {
   S7CommPlcIdentity,
   S7CommServerSettings,
   S7CommSystemArea,
+  SerialConfig,
 } from '../../../../middleware/shared/ports/types'
 
 // ---------------------------------------------------------------------------
@@ -405,6 +406,7 @@ export type ProjectActions = {
   updateIOPointAlias: (deviceName: string, groupId: string, pointId: string, alias: string) => ProjectResponse
   updateEthercatConfig: (deviceName: string, ethercatConfig: EthercatConfig) => ProjectResponse
   updateCanConfig: (deviceName: string, canConfig: CanConfig) => ProjectResponse
+  updateSerialConfig: (deviceName: string, serialConfig: SerialConfig) => ProjectResponse
   updateCanopenConfig: (deviceName: string, canopenConfig: CanopenConfig) => ProjectResponse
 }
 

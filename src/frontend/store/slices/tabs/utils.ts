@@ -93,7 +93,7 @@ const CreateDeviceEditor = (
 
 const CreateRemoteDeviceEditor = (
   name: string,
-  protocol: 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen',
+  protocol: 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen' | 'serial',
 ): EditorModel => ({
   type: 'plc-remote-device',
   meta: { name, protocol },

@@ -45,6 +45,7 @@ import type { PLCRemoteDevice, PLCServer } from '../../types/PLC/open-plc'
 import { generateCanConfig } from '../../utils/can/generate-can-config'
 import { generateCanopenConfig } from '../../utils/can/generate-canopen-config'
 import { generateModbusMasterConfig } from '../../utils/modbus/generate-modbus-master-config'
+import { generateSerialConfig } from '../../utils/serial/generate-serial-config'
 
 /**
  * Tagged shape for the program instances OPC-UA needs to resolve
@@ -96,6 +97,7 @@ export interface GenerateConfsOutput {
   ethercat: string | null
   can: string | null
   canopen: string | null
+  serial: string | null
 }
 
 /**
@@ -158,6 +160,7 @@ export function generateRuntimeConfs(input: GenerateConfsInput): GenerateConfsOu
 
   const can = generateCanConfig(remoteDevices)
   const canopen = generateCanopenConfig(remoteDevices)
+  const serial = generateSerialConfig(remoteDevices)
 
-  return { modbusSlave, modbusMaster, s7Comm, opcUa, ethercat, can, canopen }
+  return { modbusSlave, modbusMaster, s7Comm, opcUa, ethercat, can, canopen, serial }
 }

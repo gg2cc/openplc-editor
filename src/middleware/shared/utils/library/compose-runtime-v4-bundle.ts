@@ -92,6 +92,7 @@ export interface ComposeRuntimeV4BundleInput {
     can?: string | null
     /** From `generateCanopenConfig(remoteDevices)`. */
     canopen?: string | null
+    serial?: string | null
   }
 }
 
@@ -142,6 +143,7 @@ export function composeRuntimeV4Bundle(input: ComposeRuntimeV4BundleInput): Reco
   if (input.confs.opcUa) files['conf/opcua.json'] = input.confs.opcUa
   if (input.confs.can) files['conf/can.json'] = input.confs.can
   if (input.confs.canopen) files['conf/canopen.json'] = input.confs.canopen
+  if (input.confs.serial) files['conf/serial.json'] = input.confs.serial
   files['conf/ethercat.json'] = input.confs.ethercat
 
   return files

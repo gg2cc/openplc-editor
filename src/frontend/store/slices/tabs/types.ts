@@ -14,7 +14,10 @@ export type TabsProps = {
     | { type: 'resource' }
     | { type: 'device'; derivation: 'configuration' | 'pin-mapping' | 'orchestrators' | 'runtime-status' }
     | { type: 'server'; protocol: 'modbus-tcp' | 's7comm' | 'ethernet-ip' | 'opcua' }
-    | { type: 'remote-device'; protocol: 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen' }
+    | {
+        type: 'remote-device'
+        protocol: 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen' | 'serial'
+      }
     | { type: 'vendor-screen'; screenName: string }
     | { type: 'package-manager' }
     | { type: 'library-manager' }

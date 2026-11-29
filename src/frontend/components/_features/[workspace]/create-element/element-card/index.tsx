@@ -49,7 +49,7 @@ type CreateServerFormProps = {
 
 type CreateRemoteDeviceFormProps = {
   name: string
-  protocol: 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen'
+  protocol: 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen' | 'serial'
 }
 
 const ServerProtocolSources = [
@@ -61,6 +61,7 @@ const ServerProtocolSources = [
 
 const RemoteDeviceProtocolSources = [
   { value: 'modbus-tcp', label: 'Modbus', disabled: false },
+  { value: 'serial', label: 'Serial', disabled: false },
   { value: 'can', label: 'CAN Bus', disabled: false },
   { value: 'canopen', label: 'CANopen', disabled: false },
   { value: 'ethernet-ip', label: 'EtherNet/IP', disabled: true },
@@ -718,17 +719,18 @@ const ElementCard = (props: ElementCardProps): ReactNode => {
                                   side='bottom'
                                 >
                                   {RemoteDeviceProtocolSources.map((protocol) => {
+                                    const disabled = protocol.disabled || (protocol.value === 'serial' && !isRuntimeV4)
                                     return (
                                       <SelectItem
                                         key={protocol.value}
                                         className={cn(
-                                          protocol.disabled
+                                          disabled
                                             ? 'cursor-not-allowed opacity-50'
                                             : 'cursor-pointer hover:bg-neutral-100 focus:bg-neutral-100 dark:hover:bg-neutral-900 dark:focus:bg-neutral-900',
                                           'flex w-full items-center px-2 py-[9px] outline-none',
                                         )}
                                         value={protocol.value}
-                                        disabled={protocol.disabled}
+                                        disabled={disabled}
                                       >
                                         <span className='flex items-center gap-2 font-caption text-cp-sm font-medium text-neutral-850 dark:text-neutral-300'>
                                           {protocol.label}

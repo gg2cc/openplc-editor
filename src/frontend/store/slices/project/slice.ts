@@ -34,6 +34,7 @@ import {
   unpinAllocatableChannels,
 } from '../../../../middleware/shared/utils/iec-address/registry'
 import { resolveModbusLocalAddressRange } from '../../../../middleware/shared/utils/modbus/local-address'
+import { defaultSerialConfig } from '../../../../middleware/shared/utils/serial-config'
 import type {
   AddressProducerCapabilities,
   BoardInfoLike,
@@ -2305,6 +2306,14 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
     createRemoteDevice: (dto) => {
       const devices = getState().project.data.remoteDevices ?? []
       if (devices.some((d) => d.name === dto.data.name)) return fail('Remote device already exists')
+      const serialDevices = devices.filter((d) => d.protocol === 'serial')
+      if (dto.data.protocol === 'serial' && serialDevices.length >= 8) {
+        return fail('Serial supports at most 8 ports')
+      }
+      const serialIndex =
+        Array.from({ length: 8 }, (_, i) => i).find(
+          (i) => !serialDevices.some((d) => d.serialConfig?.rxAddress === defaultSerialConfig(i).rxAddress),
+        ) ?? serialDevices.length
 
       setState(
         produce((slice: ProjectSlice) => {
@@ -2312,6 +2321,9 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           const device = { ...dto.data }
           if (device.protocol === 'modbus-tcp' && !device.modbusTcpConfig) {
             device.modbusTcpConfig = { host: '127.0.0.1', port: 502, slaveId: 1, timeout: 1000, ioGroups: [] }
+          }
+          if (device.protocol === 'serial' && !device.serialConfig) {
+            device.serialConfig = defaultSerialConfig(serialIndex)
           }
           if (device.protocol === 'can' && !device.canConfig) {
             device.canConfig = {
@@ -2785,6 +2797,18 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
         getState().projectActions.recalculateIecAddresses()
       }
       return response
+    },
+    updateSerialConfig: (deviceName, serialConfig) => {
+      const device = getState().project.data.remoteDevices?.find((d) => d.name === deviceName)
+      if (!device) return fail('Remote device not found')
+      if (device.protocol !== 'serial') return fail('Device is not a serial device')
+      setState(
+        produce((slice: ProjectSlice) => {
+          const target = slice.project.data.remoteDevices?.find((d) => d.name === deviceName)
+          if (target) target.serialConfig = serialConfig
+        }),
+      )
+      return ok()
     },
     updateCanConfig: (deviceName, canConfig) => {
       let response = ok()

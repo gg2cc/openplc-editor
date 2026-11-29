@@ -14,6 +14,7 @@ import { zodFBDFlowSchema, zodLadderFlowSchema } from '../../../../middleware/sh
 // drifted from the runtime uppercase one and caused projects to
 // fail validation on open.
 import { baseTypeSchema } from '../../../../middleware/shared/ports/plc-schemas'
+import { SerialConfigSchema } from '../../../../middleware/shared/utils/serial-config'
 
 type BaseType = z.infer<typeof baseTypeSchema>
 
@@ -670,7 +671,15 @@ const ModbusTcpConfigSchema = z.object({
 })
 type ModbusTcpConfig = z.infer<typeof ModbusTcpConfigSchema>
 
-const PLCRemoteDeviceProtocolSchema = z.enum(['modbus-tcp', 'ethernet-ip', 'ethercat', 'profinet', 'can', 'canopen'])
+const PLCRemoteDeviceProtocolSchema = z.enum([
+  'modbus-tcp',
+  'ethernet-ip',
+  'ethercat',
+  'profinet',
+  'can',
+  'canopen',
+  'serial',
+])
 type PLCRemoteDeviceProtocol = z.infer<typeof PLCRemoteDeviceProtocolSchema>
 
 // ---- EtherCAT Configuration Schemas ----
@@ -946,6 +955,7 @@ const PLCRemoteDeviceSchema = z.object({
   ethercatConfig: EthercatConfigSchema.optional(),
   canConfig: CanConfigSchema.optional(),
   canopenConfig: CanopenConfigSchema.optional(),
+  serialConfig: SerialConfigSchema.optional(),
 })
 type PLCRemoteDevice = z.infer<typeof PLCRemoteDeviceSchema>
 
@@ -1137,6 +1147,7 @@ export {
   S7CommSystemAreaSchema,
   S7CommSystemAreasSchema,
   SDOConfigurationEntrySchema,
+  SerialConfigSchema,
 }
 
 export type {

@@ -23,6 +23,7 @@ import CanDeviceEditor from '../components/_features/[workspace]/editor/device/c
 import { CanopenDeviceEditor } from '../components/_features/[workspace]/editor/device/canopen'
 import { EtherCATDeviceEditor, EtherCATEditor } from '../components/_features/[workspace]/editor/device/ethercat'
 import { RemoteDeviceEditor } from '../components/_features/[workspace]/editor/device/remote-device'
+import { SerialDeviceEditor } from '../components/_features/[workspace]/editor/device/serial'
 import { DiffViewerEditor } from '../components/_features/[workspace]/editor/diff-viewer'
 import { GraphicalEditor } from '../components/_features/[workspace]/editor/graphical'
 import { LibraryManagerEditor } from '../components/_features/[workspace]/editor/library-manager'
@@ -614,9 +615,13 @@ const WorkspaceScreen = () => {
                         {editor['type'] === 'plc-remote-device' && editor.meta.protocol === 'canopen' && (
                           <CanopenDeviceEditor />
                         )}
+                        {editor['type'] === 'plc-remote-device' && editor.meta.protocol === 'serial' && (
+                          <SerialDeviceEditor />
+                        )}
                         {editor['type'] === 'plc-remote-device' &&
                           editor.meta.protocol !== 'ethercat' &&
                           editor.meta.protocol !== 'can' &&
+                          editor.meta.protocol !== 'serial' &&
                           editor.meta.protocol !== 'canopen' && <RemoteDeviceEditor />}
                         {editor['type'] === 'plc-server' && editor.meta.protocol === 'modbus-tcp' && (
                           <ModbusServerEditor />

@@ -112,6 +112,9 @@ describe('generateRuntimeConfs — happy path', () => {
       s7Comm: '{"s7":{}}',
       opcUa: '{"opcua":{}}',
       ethercat: '{"ethercat":{}}',
+      can: null,
+      canopen: null,
+      serial: null,
     })
   })
 
@@ -159,6 +162,9 @@ describe('generateRuntimeConfs — happy path', () => {
       s7Comm: null,
       opcUa: null,
       ethercat: null,
+      can: null,
+      canopen: null,
+      serial: null,
     })
   })
 })

@@ -688,6 +688,7 @@ async function runCompilePipelineInner(
         ethercat: confs.ethercat ?? '',
         can: confs.can,
         canopen: confs.canopen,
+        serial: confs.serial,
       },
     })
     emit({

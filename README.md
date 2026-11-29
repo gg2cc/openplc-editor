@@ -63,6 +63,72 @@ Re-enabling does not reset the last send time or last transmitted payload: cycli
 frames wait until due, and on-change frames only send if the payload differs (or
 has never been sent). The enable bit is not part of the CAN payload.
 
+## Generic Serial
+
+For an OpenPLC Runtime v4 target, create a **Remote Device** and select
+**Serial**. This is raw byte communication, not Modbus RTU, and supports
+RS232/RS485 hardware without a software mode selection.
+The first serial device defaults to `/dev/ttyS3`, 115200 8N1 for EPC-TL3562-BU G1.
+Additional devices retain `/dev/ttyUSB1`, `/dev/ttyUSB2`, etc. as editable
+defaults, not discovered ports; set each to the actual target device path.
+Existing saved configurations are not overwritten.
+Configure the runtime's device path (e.g. `/dev/ttyS3` or `/dev/ttyUSB0`),
+baud rate, parity, data/stop bits and PLC buffer addresses. As with Modbus,
+selections update the configuration immediately and text/number edits update
+when the field loses focus. Invalid configurations show an error and are not
+applied. Save the project and compile/upload to deploy the changes.
+The build includes `conf/serial.json` and the runtime enables its native plugin.
+Each IO mapping includes a visible Chinese usage description for its buffer,
+length, sequence, send trigger or status, including handshake and error meanings.
+RX idle gap and TX write timeout have compact help icons; their Chinese explanations
+appear on mouse hover or keyboard focus rather than occupying space below the
+fields. Idle gap controls receive publication, while TX timeout bounds OS writes,
+not the wait for a remote reply.
+
+RS232 and RS485 both use standard serial parameter configuration and direct
+reads/writes. The plugin does not query or configure RS485 driver direction
+control, or manually toggle RTS/GPIO. Direction switching must already be handled
+by the hardware or the target's existing driver configuration.
+There are no mode selectors, RTS checkboxes or advanced settings.
+For EPC-TL3562-BU G1, use `/dev/ttyS3`, 115200 8N1 and set SW7 to the
+required physical interface (RS232 or RS485).
+Older projects still load; obsolete mode and manual direction fields are
+removed when parsed and are not included in generated runtime configuration.
+The device path belongs to the runtime, not to the computer running the editor.
+The runtime must include `build/plugins/libserial_plugin.so`.
+
+With the default configuration, declare the following located variables:
+
+```iecst
+VAR
+    serialRx AT %IB0 : ARRAY[0..63] OF BYTE;
+    serialRxLength AT %IW0 : UINT;
+    serialRxSequence AT %IW1 : UINT;
+    serialTx AT %QB0 : ARRAY[0..63] OF BYTE;
+    serialTxLength AT %QW0 : UINT;
+    serialSend AT %QX0.0 : BOOL := FALSE;
+    serialTxSequence AT %IW2 : UINT;
+    serialStatus AT %IB64 : BYTE;
+END_VAR
+```
+
+To send, fill `serialTx`, set `serialTxLength` (1..64) and raise `serialSend`.
+Keep the trigger high and data unchanged until `serialTxSequence` changes.
+Lower it for at least 10 ms and one PLC scan before the next request.
+TX completion means OS acceptance, not a reply from the peer.
+
+RX publishes after an idle gap (default 20 ms) or when the buffer is full.
+`serialRxLength` gives the valid prefix and a changed `serialRxSequence` signals
+a new chunk. It is a latest-value mailbox, not a lossless queue; protocol framing,
+consistency checks, encoding and acknowledgments belong to the PLC application.
+Sequences wrap at 65535. Status values are 0 OK, 1 disconnected/retrying,
+2 invalid TX request, 3 journal full.
+
+Reserve the configured addresses and do not share the physical port with Modbus,
+the debugger or other applications. Up to eight independent serial ports are
+supported. Raw Serial requires the native Runtime v4 plugin; it is not a
+baremetal/Arduino or simulator transport.
+
 ## Releasing a New Version
 
 The project uses GitHub Actions to automatically build and release new versions for all supported platforms (macOS, Windows, and Linux) in both x64 and ARM64 architectures.

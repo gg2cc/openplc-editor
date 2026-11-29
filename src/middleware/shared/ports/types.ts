@@ -169,7 +169,7 @@ export interface PLCGlobalVariable extends Omit<PLCVariable, 'class'> {
 }
 
 export type ServerProtocol = 'modbus-tcp' | 's7comm' | 'ethernet-ip' | 'opcua'
-export type RemoteDeviceProtocol = 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen'
+export type RemoteDeviceProtocol = 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen' | 'serial'
 
 // Modbus
 
@@ -581,6 +581,26 @@ export interface CanopenConfig {
   buses: CanopenBusConfig[]
 }
 
+export interface SerialConfig {
+  serialPort: string
+  baudRate: number
+  dataBits: 7 | 8
+  stopBits: 1 | 2
+  parity: 'N' | 'E' | 'O'
+  rxAddress: string
+  rxCapacity: number
+  rxLengthAddress: string
+  rxSequenceAddress: string
+  txAddress: string
+  txCapacity: number
+  txLengthAddress: string
+  txTriggerAddress: string
+  txSequenceAddress: string
+  statusAddress: string
+  idleGapMs: number
+  txTimeoutMs: number
+}
+
 // PLCRemoteDevice
 export interface PLCRemoteDevice {
   name: string
@@ -589,6 +609,7 @@ export interface PLCRemoteDevice {
   ethercatConfig?: EthercatConfig
   canConfig?: CanConfig
   canopenConfig?: CanopenConfig
+  serialConfig?: SerialConfig
 }
 
 export interface PLCProjectLibraryRef {

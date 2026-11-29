@@ -20,6 +20,7 @@ import type {
   PLCVariable,
   S7CommDataBlock,
 } from '../../../middleware/shared/ports/types'
+import { defaultSerialConfig, validateSerialConfigs } from '../../../middleware/shared/utils/serial-config'
 import { generateIecVariablesToString } from '../../utils/generate-iec-variables-to-string'
 import { serializeDataTypeToText } from '../../utils/PLC/data-type-serializer'
 import { createConsoleSlice } from '../slices/console'
@@ -2677,6 +2678,37 @@ describe('createProjectSlice', () => {
   })
 
   describe('createRemoteDevice', () => {
+    it('creates independent serial ports and refuses a ninth without mutating the project', () => {
+      for (let i = 0; i < 8; i++) {
+        expect(
+          store.getState().projectActions.createRemoteDevice({
+            data: { name: `serial${i}`, protocol: 'serial' },
+          }).ok,
+        ).toBe(true)
+      }
+      const devices = store.getState().project.data.remoteDevices ?? []
+      const configs = devices.map((device) => {
+        if (!device.serialConfig) throw new Error('Missing serial config')
+        return device.serialConfig
+      })
+      expect(validateSerialConfigs(configs)).toHaveLength(8)
+      const refused = store.getState().projectActions.createRemoteDevice({
+        data: { name: 'serial8', protocol: 'serial' },
+      })
+      expect(refused).toMatchObject({ ok: false, message: 'Serial supports at most 8 ports' })
+      expect(store.getState().project.data.remoteDevices).toHaveLength(8)
+    })
+
+    it('updates serial settings and rejects missing or non-serial devices', () => {
+      store.getState().projectActions.createRemoteDevice({ data: { name: 'serial', protocol: 'serial' } })
+      store.getState().projectActions.createRemoteDevice({ data: { name: 'modbus', protocol: 'modbus-tcp' } })
+      const config = { ...defaultSerialConfig(), serialPort: '/dev/ttyS2' }
+      expect(store.getState().projectActions.updateSerialConfig('serial', config).ok).toBe(true)
+      expect(store.getState().project.data.remoteDevices?.[0].serialConfig?.serialPort).toBe('/dev/ttyS2')
+      expect(store.getState().projectActions.updateSerialConfig('missing', config).ok).toBe(false)
+      expect(store.getState().projectActions.updateSerialConfig('modbus', config).ok).toBe(false)
+    })
+
     it('creates a remote device with default modbus config', () => {
       const result = store.getState().projectActions.createRemoteDevice({
         data: { name: 'Dev1', protocol: 'modbus-tcp' },

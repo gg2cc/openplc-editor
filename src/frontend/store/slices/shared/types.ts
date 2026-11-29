@@ -138,7 +138,7 @@ export type ServerActions = {
 export type RemoteDeviceActions = {
   create: (args: {
     name: string
-    protocol: 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen'
+    protocol: 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen' | 'serial'
   }) => SharedResponse
   deleteRequest: (name: string) => void
   delete: (name: string) => SharedResponse
