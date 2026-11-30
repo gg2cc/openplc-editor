@@ -1,4 +1,5 @@
 import type { ModbusIOGroup } from '../../../middleware/shared/ports/types'
+import { resolveModbusLocalAddressRange } from '../../../middleware/shared/utils/modbus/local-address'
 import {
   IO_GROUP_ERROR_HANDLING_OPTIONS,
   IO_GROUP_FORM_DEFAULTS,
@@ -13,7 +14,7 @@ import {
  * Bulk import / export of a Modbus remote device's IO groups.
  *
  * The file schema mirrors the New IO Group form field-for-field (name,
- * functionCode, cycleTime, offset, length, errorHandling) so a row in a file
+ * functionCode, cycleTime, offset, length, errorHandling, localStartAddress) so a row in a file
  * means exactly what the same values typed into the form would mean, and is
  * validated by the same rules (`validateIOGroupLength`, read-only error
  * handling, …). Everything here is pure — no store, no DOM — so the rules are
@@ -54,7 +55,7 @@ export type IOGroupImportResult = {
 
 /** Identifies a JSON export so an unrelated JSON file is rejected up front. */
 export const IO_GROUP_TRANSFER_FORMAT_ID = 'openplc-modbus-io-groups'
-export const IO_GROUP_TRANSFER_VERSION = 1
+export const IO_GROUP_TRANSFER_VERSION = 2
 
 /** A register map is a few KB; anything this large is the wrong file. */
 export const IO_GROUP_IMPORT_MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -73,6 +74,7 @@ export const IO_GROUP_TRANSFER_FIELDS = [
   'offset',
   'length',
   'errorHandling',
+  'localStartAddress',
 ] as const satisfies ReadonlyArray<keyof IOGroupDraft>
 
 type TransferField = (typeof IO_GROUP_TRANSFER_FIELDS)[number]
@@ -93,6 +95,7 @@ const FIELD_ALIASES: Record<TransferField, readonly string[]> = {
   offset: ['offset'],
   length: ['length'],
   errorHandling: ['errorhandling'],
+  localStartAddress: ['localstartaddress'],
 }
 
 /** JSON keys an exported project fragment may carry that are not ours to set. */
@@ -296,8 +299,27 @@ const buildDraft = (
     } else errorHandling = eh.value
   }
 
+  let localStartAddress: string | undefined
+  if (!isBlank(record.localStartAddress)) {
+    if (typeof record.localStartAddress !== 'string') {
+      fail('localStartAddress', 'Local start address must be text.')
+    } else if (functionCodeOk && lengthOk) {
+      const range = resolveModbusLocalAddressRange(functionCode, record.localStartAddress, length)
+      if (!range.ok) fail('localStartAddress', range.message)
+      else localStartAddress = range.startAddress
+    }
+  }
+
   if (errors.length > errorCountBefore) return null
-  return { name, functionCode, cycleTime, offset: String(offset), length, errorHandling }
+  return {
+    name,
+    functionCode,
+    cycleTime,
+    offset: String(offset),
+    length,
+    errorHandling,
+    ...(localStartAddress ? { localStartAddress } : {}),
+  }
 }
 
 /**
@@ -507,7 +529,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /**
  * Accepts only the export envelope
- * `{ "format": "openplc-modbus-io-groups", "version": 1, "ioGroups": [...] }`,
+ * `{ "format": "openplc-modbus-io-groups", "version": 1 or 2, "ioGroups": [...] }`,
  * so an unrelated JSON file is rejected up front.
  */
 export const parseIOGroupsJson = (input: string): IOGroupImportResult => {
@@ -669,7 +691,31 @@ const toDraft = (group: IOGroupDraft): IOGroupDraft => ({
   offset: group.offset,
   length: group.length,
   errorHandling: group.errorHandling,
+  localStartAddress: group.localStartAddress,
 })
+
+export function prepareIOGroupExport(
+  groups: ModbusIOGroup[],
+): { ok: true; groups: IOGroupDraft[] } | { ok: false; message: string } {
+  const drafts: IOGroupDraft[] = []
+  for (const group of groups) {
+    const points = group.ioPoints ?? []
+    const range = resolveModbusLocalAddressRange(group.functionCode, points[0]?.iecLocation, group.length)
+    if (
+      points.length !== group.length ||
+      !range.ok ||
+      !range.addresses ||
+      points.some((point, index) => point.iecLocation !== range.addresses?.[index])
+    ) {
+      return {
+        ok: false,
+        message: `IO group "${group.name}" has missing or non-contiguous local addresses. Export cannot preserve them.`,
+      }
+    }
+    drafts.push({ ...toDraft(group), localStartAddress: range.startAddress })
+  }
+  return { ok: true, groups: drafts }
+}
 
 /**
  * Quotes a cell when it holds the delimiter, a quote or a line break, and
@@ -691,7 +737,7 @@ const escapeCsvCell = (value: string | number): string => {
 export const serializeIOGroupsToCsv = (groups: IOGroupDraft[]): string => {
   const lines = [IO_GROUP_TRANSFER_FIELDS.join(',')]
   for (const group of groups.map(toDraft)) {
-    lines.push(IO_GROUP_TRANSFER_FIELDS.map((field) => escapeCsvCell(group[field])).join(','))
+    lines.push(IO_GROUP_TRANSFER_FIELDS.map((field) => escapeCsvCell(group[field] ?? '')).join(','))
   }
   return `\uFEFF${lines.join('\r\n')}\r\n`
 }
@@ -700,7 +746,7 @@ export const serializeIOGroupsToJson = (groups: IOGroupDraft[]): string =>
   `${JSON.stringify(
     {
       format: IO_GROUP_TRANSFER_FORMAT_ID,
-      version: IO_GROUP_TRANSFER_VERSION,
+      version: groups.some((group) => group.localStartAddress) ? IO_GROUP_TRANSFER_VERSION : 1,
       ioGroups: groups.map(toDraft).map((g) => ({
         name: g.name,
         functionCode: Number(g.functionCode),
@@ -709,6 +755,7 @@ export const serializeIOGroupsToJson = (groups: IOGroupDraft[]): string =>
         offset: /^\d+$/.test(g.offset.trim()) ? Number(g.offset) : g.offset,
         length: g.length,
         errorHandling: g.errorHandling,
+        ...(g.localStartAddress ? { localStartAddress: g.localStartAddress } : {}),
       })),
     },
     null,

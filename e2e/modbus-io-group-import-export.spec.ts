@@ -46,6 +46,7 @@ type StoredGroup = {
   offset: string
   length: number
   errorHandling: string
+  localStartAddress?: string
   ioPoints: StoredPoint[]
 }
 
@@ -235,8 +236,8 @@ test.afterAll(async () => {
 test('exports the device groups as CSV and as JSON', async () => {
   const csv = await exportAs(page, 'csv')
   expect(csv.replace(/^﻿/, '').split('\r\n')).toEqual([
-    'name,functionCode,cycleTime,offset,length,errorHandling',
-    'EXISTING,3,100,0,2,keep-last-value',
+    'name,functionCode,cycleTime,offset,length,errorHandling,localStartAddress',
+    'EXISTING,3,100,0,2,keep-last-value,%IW0',
     '',
   ])
 
@@ -244,9 +245,17 @@ test('exports the device groups as CSV and as JSON', async () => {
     await exportAs(page, 'json'),
   )
   expect(json.format).toBe('openplc-modbus-io-groups')
-  expect(json.version).toBe(1)
+  expect(json.version).toBe(2)
   expect(json.ioGroups).toEqual([
-    { name: 'EXISTING', functionCode: 3, cycleTime: 100, offset: 0, length: 2, errorHandling: 'keep-last-value' },
+    {
+      name: 'EXISTING',
+      functionCode: 3,
+      cycleTime: 100,
+      offset: 0,
+      length: 2,
+      errorHandling: 'keep-last-value',
+      localStartAddress: '%IW0',
+    },
   ])
 })
 
@@ -461,4 +470,34 @@ test('the project builds with the imported groups in the Modbus master configura
       error_handling: g.errorHandling,
     })),
   )
+})
+
+test('preserves a fixed local address through CSV and JSON export and import', async () => {
+  await chooseFile(page, 'fixed.csv', 'name,functionCode,length,localStartAddress\nFIXED,3,2,%IW200\n')
+  await expect(modal(page)).toContainText('%IW200')
+  await page.getByTestId('io-group-import-mode-replace').check()
+  await confirm(page).click()
+  await expect(modal(page)).toHaveCount(0)
+  await saveAndExpectNames(app, ['FIXED'])
+  expect(storedGroups()[0].ioPoints.map((point) => point.iecLocation)).toEqual(['%IW200', '%IW201'])
+
+  const csv = await exportAs(page, 'csv')
+  const json = await exportAs(page, 'json')
+  expect(csv).toContain('%IW200')
+  expect(JSON.parse(json)).toMatchObject({ version: 2, ioGroups: [{ localStartAddress: '%IW200' }] })
+
+  for (const [name, content] of [
+    ['roundtrip.csv', csv],
+    ['roundtrip.json', json],
+  ]) {
+    const previousId = storedGroups()[0].id
+    await chooseFile(page, name, content)
+    await page.getByTestId('io-group-import-mode-replace').check()
+    await confirm(page).click()
+    await expect(modal(page)).toHaveCount(0)
+    await save(app)
+    await expect.poll(() => storedGroups()[0]?.id).not.toBe(previousId)
+    expect(storedGroups()[0].localStartAddress).toBe('%IW200')
+    expect(storedGroups()[0].ioPoints.map((point) => point.iecLocation)).toEqual(['%IW200', '%IW201'])
+  }
 })

@@ -20,6 +20,7 @@ The file has exactly the same fields as the editor's **New IO Group** form:
 | `offset` | no | integer | `0` | **0-based PDU start address**, from 0 to 65535. |
 | `length` | no | integer | `1` | Number of elements: coils for FC 1/2/5/15, 16-bit registers for FC 3/4/6/16. |
 | `errorHandling` | no | `keep-last-value` \| `set-to-zero` | `keep-last-value` | What the input image holds while the slave is unreachable. Only used by read codes (FC 1–4). |
+| `localStartAddress` | no | IEC address | automatic | Fixed local PLC start address, such as `%IW200` or `%IX2.6`. This is not the remote Modbus `offset`. |
 
 ## 2. Function codes and limits
 
@@ -41,6 +42,8 @@ Hard rules the importer enforces:
 - For write codes (5, 6, 15, 16), `errorHandling` is ignored. Leave it empty or use `keep-last-value`.
 - `name` must be unique within the file and also unique against groups already on the device when appending. The comparison ignores letter case.
 - `name` is at most 64 characters, with no tabs, line breaks or other control characters.
+- `localStartAddress` must use the IEC area for the function code in the table above. Fixed ranges must not overlap assigned Modbus ranges or existing hardware mappings; conflicts prevent the entire import. Leave it empty for automatic allocation.
+- Automatic allocation happens only once: existing Modbus point addresses are not moved when groups or devices change. Extending a group requires its next contiguous addresses to be free.
 - Integers only: no decimals, no `1e3`. Hexadecimal `0x…` is accepted for `offset`, `length` and `cycleTime`.
 - A file holds at most 2000 groups and 2 MB.
 
@@ -145,7 +148,7 @@ Produce **exactly one** of these. Use UTF-8 and do not add commentary inside the
 
 ### 6.1 CSV
 
-- The first line is the header, exactly: `name,functionCode,cycleTime,offset,length,errorHandling`
+- The first line is the header: `name,functionCode,cycleTime,offset,length,errorHandling`. Add the optional `localStartAddress` column to specify fixed local addresses.
 - Use a comma (`,`) delimiter and one group per line.
 - Quote a field with `"` only if it contains a comma, quote or line break. Escape quotes as `""`.
 - Optional cells may be left empty and take the defaults.
@@ -166,6 +169,7 @@ Reset_Counters,6,1000,300,1,
 ### 6.2 JSON
 
 - Use the envelope below, with `format` and `version` exactly as shown.
+- For a group with `localStartAddress`, use `"version": 2`. The editor still accepts version 1 files without this field.
 - Numbers are JSON numbers, not strings.
 - Do not add other top-level keys. Unknown keys inside a group are ignored with a warning.
 
@@ -182,6 +186,13 @@ Reset_Counters,6,1000,300,1,
 ```
 
 The JSON envelope is mandatory: a file without `"format": "openplc-modbus-io-groups"`, including a bare array of groups, is rejected. Within it the importer is tolerant, but generate the canonical form above. Tolerated variants include `"FC 3"` or the form label as `functionCode`, a `;` or tab delimiter in CSV, and form labels such as `Function Code` as CSV headers.
+
+For example, a fixed register mapping uses `"version": 2` and a group containing
+`"functionCode": 3, "length": 2, "localStartAddress": "%IW200"`. Older editor
+versions reject version 2 JSON rather than silently discarding the fixed address.
+Exports include the current assigned start address even for automatically
+allocated groups. Export is refused if an older group's addresses are missing or
+non-contiguous, because the file format cannot preserve that mapping.
 
 ---
 

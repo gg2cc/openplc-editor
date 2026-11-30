@@ -2051,7 +2051,7 @@ describe('createDeviceSlice', () => {
   // Pin edits drive the central IEC recalculation (DOPE-440)
   // -------------------------------------------------------------------------
 
-  describe('pin edits recompact the other address producers (DOPE-440)', () => {
+  describe('pin edits preserve assigned Modbus addresses', () => {
     /** A board that hosts BOTH fixed pins and Modbus remote I/O — the only
      *  configuration where the two producers share an address space. */
     function seedPinAndModbusBoard(store: ReturnType<typeof makeStore>) {
@@ -2145,7 +2145,7 @@ describe('createDeviceSlice', () => {
       return () => writes
     }
 
-    it('removePin lets the Modbus group reclaim the freed pin slot', () => {
+    it('removePin leaves the Modbus group at its assigned addresses', () => {
       const store = makeStore()
       seedPinsAndGroup(store)
       expect(modbusAddresses(store)).toEqual(['%IX0.3', '%IX0.4'])
@@ -2153,13 +2153,11 @@ describe('createDeviceSlice', () => {
       store.getState().deviceActions.selectPinTableRow(1)
       store.getState().deviceActions.removePin()
 
-      // The pin block shrank to %IX0.0–%IX0.1; the group used to stay put at
-      // %IX0.3/.4, leaving %IX0.2 stranded.
       expect(activePins(store.getState()).map((p) => p.address)).toEqual(['%IX0.0', '%IX0.1'])
-      expect(modbusAddresses(store)).toEqual(['%IX0.2', '%IX0.3'])
+      expect(modbusAddresses(store)).toEqual(['%IX0.3', '%IX0.4'])
     })
 
-    it('createNewPin pushes the Modbus group off the slot it just claimed', () => {
+    it('createNewPin does not move the Modbus group if a pin conflicts', () => {
       const store = makeStore()
       seedPinsAndGroup(store)
 
@@ -2169,8 +2167,11 @@ describe('createDeviceSlice', () => {
       store.getState().deviceActions.createNewPin()
 
       expect(activePins(store.getState()).map((p) => p.address)).toContain('%IX0.3')
-      // Pins are fixed hardware and stay pinned, so the group moves instead.
-      expect(modbusAddresses(store)).toEqual(['%IX0.4', '%IX0.5'])
+      expect(modbusAddresses(store)).toEqual(['%IX0.3', '%IX0.4'])
+      expect(store.getState().projectActions.recalculateIecAddresses()).toMatchObject({
+        ok: false,
+        title: 'Local address conflict',
+      })
     })
 
     it('updatePin recalculates when a pin type change rewrites addresses', () => {
@@ -2180,9 +2181,7 @@ describe('createDeviceSlice', () => {
 
       store.getState().deviceActions.updatePin({ pinType: 'digitalOutput' })
 
-      // %IX0.0 moved to the output space and the remaining inputs slid down,
-      // so the group follows into the freed slot.
-      expect(modbusAddresses(store)).toEqual(['%IX0.2', '%IX0.3'])
+      expect(modbusAddresses(store)).toEqual(['%IX0.3', '%IX0.4'])
     })
 
     it('updatePin does not recalculate for an alias-only edit', () => {

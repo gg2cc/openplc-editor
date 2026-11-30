@@ -3,6 +3,7 @@ import type { StoreApi } from 'zustand'
 import { StateCreator } from 'zustand'
 
 import type {
+  ModbusIOGroup,
   ModbusIOPoint,
   OpcUaServerConfig,
   PLCPou,
@@ -20,7 +21,6 @@ import {
   buildAddressPool,
   buildAliasRegistry,
   describeAliasRejection,
-  nextFreeAddress,
   resolveProjectAliases,
   validateAliasEdit,
 } from '../../../../middleware/shared/utils/iec-address'
@@ -57,6 +57,7 @@ import { serializeGlobalVariableListToText } from '../../../utils/PLC/global-var
 import { parseGlobalVariableListFromText } from '../../../utils/PLC/global-variable-list-text-parser'
 import { getExtensionFromLanguage, getFolderFromPouType } from '../../../utils/PLC/pou-file-extensions'
 import { parseVariableDeclarations } from '../../../utils/PLC/variable-declarations'
+import { toast } from '../../../utils/toast'
 import { applyVariablesToText } from '../../../utils/variable-text-edits'
 import { elementNameCollision } from '../shared/name-collision'
 import type { ProjectResponse, ProjectSlice, ProjectSliceRoot, VariableScope } from './types'
@@ -207,24 +208,43 @@ function getFunctionCodeInfo(functionCode: '1' | '2' | '3' | '4' | '5' | '6' | '
   }
 }
 
+function createModbusAddressAllocator(pool: AddressPool) {
+  const used = new Set(pool.byAddress.keys())
+  const nextBySize = new Map<string, number>()
+
+  return {
+    reserve: (addresses: readonly string[]) => addresses.forEach((address) => used.add(address)),
+    allocate: (functionCode: ModbusIOGroup['functionCode'], length: number): string[] => {
+      if (length === 0) return []
+      const { iecPrefix, isBit } = getFunctionCodeInfo(functionCode)
+      const format = (index: number) =>
+        isBit ? `${iecPrefix}${Math.floor(index / 8)}.${index % 8}` : `${iecPrefix}${index}`
+      const key = `${iecPrefix}:${length}`
+      let start = nextBySize.get(key) ?? 0
+      while (true) {
+        let index = 0
+        while (index < length && !used.has(format(start + index))) index++
+        if (index === length) break
+        start += index + 1
+      }
+      const addresses = Array.from({ length }, (_, index) => format(start + index))
+      addresses.forEach((address) => used.add(address))
+      nextBySize.set(key, start + length)
+      return addresses
+    },
+  }
+}
+
 function generateIOPoints(
   functionCode: '1' | '2' | '3' | '4' | '5' | '6' | '15' | '16',
   length: number,
   groupName: string,
-  /* Pool of every claim active for the current target. The bulk
-   * allocator threads its own `pending` set alongside the pool so
-   * each new point in the same batch sees the prior batch picks
-   * without needing to rebuild the pool inside the loop. */
-  pool: Parameters<typeof nextFreeAddress>[0],
-  pending: Set<string>,
-  /* Points that previously occupied this group (edit flow). Their
-   * aliases are carried over positionally so resizing / editing a
-   * group doesn't wipe the aliases the user attached to each slot. */
+  allocator: ReturnType<typeof createModbusAddressAllocator>,
   existingPoints: ModbusIOPoint[] = [],
   localStartAddress?: string,
+  preserveExisting = false,
 ): ModbusIOPoint[] {
-  const { type, iecPrefix, isBit } = getFunctionCodeInfo(functionCode)
-  const points: ModbusIOPoint[] = []
+  const { type } = getFunctionCodeInfo(functionCode)
   const localAddressRange = localStartAddress
     ? resolveModbusLocalAddressRange(functionCode, localStartAddress, length)
     : undefined
@@ -232,40 +252,17 @@ function generateIOPoints(
     throw new Error(localAddressRange.message)
   }
   const fixedAddresses = localAddressRange?.ok ? localAddressRange.addresses : undefined
-
-  for (let i = 0; i < length; i++) {
-    const iecLocation = fixedAddresses ? fixedAddresses[i] : nextFreeAddress(pool, iecPrefix, isBit, undefined, pending)
-    if (!fixedAddresses) pending.add(iecLocation)
-    points.push({
-      id: `${groupName}_${i}`,
-      name: `${groupName}_${i}`,
-      type,
-      iecLocation,
-      alias: existingPoints[i]?.alias ?? '',
-    })
-  }
-
-  return points
-}
-
-/**
- * Points for a bulk import, each seeded with the first address of its class.
- * The registry reads only the class from that seed; `recalculateIecAddresses`
- * then places the whole batch in one pass.
- */
-function seedIOPoints(
-  functionCode: '1' | '2' | '3' | '4' | '5' | '6' | '15' | '16',
-  length: number,
-  groupName: string,
-): ModbusIOPoint[] {
-  const { type, iecPrefix, isBit } = getFunctionCodeInfo(functionCode)
-  const iecLocation = isBit ? `${iecPrefix}0.0` : `${iecPrefix}0`
-  return Array.from({ length }, (_, i) => ({
+  const kept = preserveExisting ? existingPoints.slice(0, length).map((point) => point.iecLocation) : []
+  allocator.reserve(kept)
+  const addresses = fixedAddresses
+    ? [...kept, ...fixedAddresses.slice(kept.length)]
+    : [...kept, ...allocator.allocate(functionCode, length - kept.length)]
+  return addresses.map((iecLocation, i) => ({
     id: `${groupName}_${i}`,
     name: `${groupName}_${i}`,
     type,
     iecLocation,
-    alias: '',
+    alias: existingPoints[i]?.alias ?? '',
   }))
 }
 
@@ -420,9 +417,8 @@ function activeKindsForAllocation(live: ProjectSliceRoot): Set<string> | undefin
 }
 
 /**
- * Provisional address pool for a Modbus IO-group edit — the claims a new or
- * resized group must not land on. The final addresses come from
- * `recalculateIecAddresses`; this only seeds the point structure.
+ * Address pool for a Modbus IO-group edit — the claims a new or resized
+ * group must not land on.
  *
  * Capability scoping stays the single authority on which producers are active
  * — no kind is forced on here. `allocationCapabilities` already turns Modbus
@@ -435,7 +431,7 @@ function activeKindsForAllocation(live: ProjectSliceRoot): Set<string> | undefin
  */
 function buildModbusProducerPool(
   live: ProjectSliceRoot,
-  clearGroup?: { deviceName: string; groupId: string },
+  clearGroup?: { deviceName: string; groupId?: string },
 ): AddressPool {
   const board = live.deviceDefinitions.configuration.deviceBoard
   const remoteDevices = clearGroup
@@ -447,7 +443,7 @@ function buildModbusProducerPool(
               modbusTcpConfig: {
                 ...d.modbusTcpConfig,
                 ioGroups: d.modbusTcpConfig.ioGroups.map((g) =>
-                  g.id === clearGroup.groupId ? { ...g, ioPoints: [] } : g,
+                  clearGroup.groupId === undefined || g.id === clearGroup.groupId ? { ...g, ioPoints: [] } : g,
                 ),
               },
             },
@@ -464,38 +460,22 @@ function buildModbusProducerPool(
   )
 }
 
-/** Pool of fixed claims only. Automatically allocated Modbus groups may move
- *  around a user-selected local range during the central registry recalculation. */
-function buildModbusFixedAddressPool(
-  live: ProjectSliceRoot,
-  excludeGroup?: { deviceName: string; groupId: string },
-): AddressPool {
-  const remoteDevices = live.project.data.remoteDevices?.map((device) => {
-    const config = device.modbusTcpConfig
-    if (!config) return device
-    return {
-      ...device,
-      modbusTcpConfig: {
-        ...config,
-        ioGroups: config.ioGroups.filter(
-          (group) =>
-            !!group.localStartAddress &&
-            !(device.name === excludeGroup?.deviceName && group.id === excludeGroup.groupId),
-        ),
-      },
-    }
-  })
+function findModbusLocalAddressConflict(
+  pool: AddressPool,
+  addresses: string[] | undefined,
+): ProjectResponse | undefined {
+  if (!addresses) return undefined
 
-  return buildAddressPool(
-    {
-      pinMapping: {
-        pins: live.deviceDefinitions.pinMapping.pinsByBoard[live.deviceDefinitions.configuration.deviceBoard] ?? [],
-      },
-      vendorIoMapping: { entries: readVppEntries(live) },
-      remoteDevices,
-    },
-    allocationCapabilities(live),
-  )
+  for (const address of addresses) {
+    const claim = pool.byAddress.get(address)
+    if (!claim) continue
+    const owner =
+      claim.source.kind === 'modbus-tcp-remote'
+        ? `Modbus IO group "${claim.source.ref}"`
+        : `${claim.source.kind} "${claim.source.ref}"`
+    return fail(`Local address ${address} is already used by ${owner}.`, 'Local address conflict')
+  }
+  return undefined
 }
 
 function validateModbusLocalAddressRange(
@@ -504,18 +484,7 @@ function validateModbusLocalAddressRange(
   excludeGroup?: { deviceName: string; groupId: string },
 ): ProjectResponse | undefined {
   if (!addresses) return undefined
-
-  const pool = buildModbusFixedAddressPool(live, excludeGroup)
-  for (const address of addresses) {
-    const claim = pool.byAddress.get(address)
-    if (!claim) continue
-    const owner =
-      claim.source.kind === 'modbus-tcp-remote'
-        ? `fixed Modbus IO group "${claim.source.ref}"`
-        : `${claim.source.kind} "${claim.source.ref}"`
-    return fail(`Local address ${address} is already used by ${owner}.`, 'Local address conflict')
-  }
-  return undefined
+  return findModbusLocalAddressConflict(buildModbusProducerPool(live, excludeGroup), addresses)
 }
 
 /**
@@ -525,7 +494,7 @@ function validateModbusLocalAddressRange(
  * reallocate the `ALLOCATED_KINDS` while keeping the rest pinned as fixed
  * constraints. Read live state (never draft proxies) before `produce`.
  */
-function buildIecRegistry(live: ProjectSliceRoot): IecAddressRegistry {
+function calculateIecRegistry(live: ProjectSliceRoot) {
   const board = live.deviceDefinitions.configuration.deviceBoard
   const seeded = migrateToRegistry({
     pinMapping: { pins: live.deviceDefinitions.pinMapping.pinsByBoard[board] ?? [] },
@@ -535,7 +504,11 @@ function buildIecRegistry(live: ProjectSliceRoot): IecAddressRegistry {
   const restored = restoreAliasesFromMemory(seeded, live.iecAliasMemory ?? {})
   const activeKinds = activeKindsForAllocation(live)
   const unpinned = unpinAllocatableChannels(restored, ALLOCATED_KINDS)
-  return recalculateRegistry(unpinned, activeKinds ? { activeKinds } : {}).registry
+  return recalculateRegistry(unpinned, activeKinds ? { activeKinds } : {})
+}
+
+function buildIecRegistry(live: ProjectSliceRoot): IecAddressRegistry {
+  return calculateIecRegistry(live).registry
 }
 
 /**
@@ -2603,8 +2576,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           slice.project.data.remoteDevices = slice.project.data.remoteDevices.filter((d) => d.name !== name)
         }),
       )
-      // Removing a device frees its addresses — recompact the survivors
-      // project-wide (bug #4) and let bound variables follow.
+      // Recalculate the remaining movable producers without moving Modbus points.
       getState().projectActions.recalculateIecAddresses()
       return ok()
     },
@@ -2750,10 +2722,8 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
     },
     recalculateIecAddresses: () => {
       // Central, capability-scoped recalculation via the IEC address
-      // registry. Build the registry from live producer state (VPP + Modbus
-      // reallocated; pins/EtherCAT held as fixed constraints), restoring any
-      // aliases the session memory remembers for reappeared channels, then
-      // write the compacted addresses + aliases back onto every producer.
+      // registry. Modbus points and fixed hardware keep their addresses;
+      // movable producers are allocated around them.
       //
       // Bound variables need no update here: they reference producer aliases
       // by NAME (stable), so a moved address is picked up automatically at
@@ -2761,7 +2731,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       // `renameAlias`, called by the alias editors.
       const live = getState()
       warnIfTargetUnresolved(live)
-      const registry = buildIecRegistry(live)
+      const { registry, conflicts } = calculateIecRegistry(live)
       const index = indexRegistry(registry)
 
       // VPP io-mapping lives in device-slice vendorScreenData — write it via
@@ -2784,6 +2754,11 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           applyEthercatAddresses(slice.project.data.remoteDevices, index)
         }),
       )
+      if (conflicts.length > 0) {
+        const message = `Address ${conflicts[0].address} is used by multiple fixed mappings. Resolve the conflict before using the project.`
+        toast({ title: 'Local address conflict', description: message, variant: 'fail' })
+        return fail(message, 'Local address conflict')
+      }
       return ok()
     },
     rememberChannelAlias: (memoryKey, alias) => {
@@ -2831,7 +2806,6 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           const device = slice.project.data.remoteDevices?.find((d) => d.name === deviceName)
           if (!device?.modbusTcpConfig) return
 
-          const pending = new Set<string>()
           // The UI validates and blocks; the store GUARANTEES the invariant,
           // because a zero-point group emits a malformed runtime config
           // (`len` is shipped verbatim by generate-modbus-master-config).
@@ -2839,8 +2813,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
             group.functionCode,
             length,
             group.name,
-            pool,
-            pending,
+            createModbusAddressAllocator(pool),
             [],
             localAddressRange.startAddress,
           )
@@ -2854,10 +2827,6 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           })
         }),
       )
-      // Central recalculation is the authority for final addresses: it
-      // recompacts all remote-device producers project-wide and reconciles
-      // bound variables. (The provisional addresses above just seed the
-      // point structure/classes.)
       getState().projectActions.recalculateIecAddresses()
       return ok()
     },
@@ -2876,8 +2845,41 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
       const localAddressRange = resolveModbusLocalAddressRange(functionCode, localStartAddress, length)
       if (!localAddressRange.ok) return fail(localAddressRange.message, 'Invalid local start address')
 
+      const sameArea =
+        getFunctionCodeInfo(functionCode).iecPrefix === getFunctionCodeInfo(currentGroup.functionCode).iecPrefix
+      if (!sameArea && currentGroup.ioPoints?.length && !localAddressRange.startAddress) {
+        return fail('Enter a new local start address when changing the address area.', 'Local address required')
+      }
+
       const conflict = validateModbusLocalAddressRange(live, localAddressRange.addresses, { deviceName, groupId })
       if (conflict) return conflict
+
+      const preserveExisting =
+        sameArea &&
+        (!localAddressRange.startAddress || localAddressRange.startAddress === currentGroup.localStartAddress)
+      let pointStartAddress = localAddressRange.startAddress
+      const existingPoints = currentGroup.ioPoints ?? []
+      if (preserveExisting && existingPoints.length > 0 && length > existingPoints.length) {
+        const extended = resolveModbusLocalAddressRange(functionCode, existingPoints[0].iecLocation, length)
+        if (
+          !extended.ok ||
+          !extended.addresses ||
+          existingPoints.some((point, index) => point.iecLocation !== extended.addresses?.[index])
+        ) {
+          return fail(
+            'The existing local addresses are not contiguous. Create another IO group or explicitly choose a new start address.',
+            'Cannot extend IO group',
+          )
+        }
+        const extensionConflict = validateModbusLocalAddressRange(live, extended.addresses, { deviceName, groupId })
+        if (extensionConflict) {
+          return fail(
+            `${extensionConflict.message} Create another IO group or explicitly choose a new start address.`,
+            'Cannot extend IO group',
+          )
+        }
+        pointStartAddress = extended.startAddress
+      }
 
       // Editing a group's length / function code / name must regenerate
       // its I/O points — the previous implementation only `Object.assign`ed
@@ -2903,7 +2905,7 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           if (!device?.modbusTcpConfig) return
           const group = device.modbusTcpConfig.ioGroups.find((g) => g.id === groupId)
           if (!group) return
-          const existingPoints = group.ioPoints ?? []
+          const previousPoints = group.ioPoints ?? []
           Object.assign(group, normalizedUpdates)
           // Normalize the PERSISTED field, not just the point count: `length`
           // is what reaches the runtime as `len`. Two wins fall out — switching
@@ -2911,15 +2913,14 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           // length loaded from an old project file self-heals on first edit.
           group.length = clampIOGroupLength(group.functionCode, group.length)
           group.errorHandling = resolveIOGroupErrorHandling(group.functionCode, group.errorHandling)
-          const pending = new Set<string>()
           group.ioPoints = generateIOPoints(
             group.functionCode,
             group.length,
             group.name,
-            pool,
-            pending,
-            existingPoints,
-            group.localStartAddress,
+            createModbusAddressAllocator(pool),
+            previousPoints,
+            pointStartAddress,
+            preserveExisting,
           )
         }),
       )
@@ -2934,7 +2935,6 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
           device.modbusTcpConfig.ioGroups = device.modbusTcpConfig.ioGroups.filter((g) => g.id !== groupId)
         }),
       )
-      // Recompact so the groups that followed reclaim the freed addresses.
       getState().projectActions.recalculateIecAddresses()
       return ok()
     },
@@ -2958,21 +2958,46 @@ const createProjectSlice: StateCreator<ProjectSliceRoot, [], [], ProjectSlice> =
         }
       }
 
+      const pool = buildModbusProducerPool(live, replace ? { deviceName } : undefined)
+      const batchAddresses = new Set<string>()
+      const prepared: Array<{ group: ModbusIOGroup; length: number; startAddress?: string }> = []
+      for (const group of groups) {
+        const length = clampIOGroupLength(group.functionCode, group.length)
+        const range = resolveModbusLocalAddressRange(group.functionCode, group.localStartAddress, length)
+        if (!range.ok) return fail(`${group.name}: ${range.message}`, 'Invalid local start address')
+        const conflict = findModbusLocalAddressConflict(pool, range.addresses)
+        if (conflict) return conflict
+        for (const address of range.addresses ?? []) {
+          if (batchAddresses.has(address)) {
+            return fail(
+              `Local address ${address} is used by more than one imported IO group.`,
+              'Local address conflict',
+            )
+          }
+          batchAddresses.add(address)
+        }
+        prepared.push({ group, length, startAddress: range.startAddress })
+      }
+
+      const allocator = createModbusAddressAllocator(pool)
+      allocator.reserve([...batchAddresses])
+      const allocated = prepared.map(({ group, length, startAddress }) => ({
+        ...group,
+        localStartAddress: startAddress,
+        length,
+        errorHandling: resolveIOGroupErrorHandling(group.functionCode, group.errorHandling),
+        ioPoints: generateIOPoints(group.functionCode, length, group.name, allocator, [], startAddress),
+      }))
+
       setState(
         produce((slice: ProjectSlice) => {
           const device = slice.project.data.remoteDevices?.find((d) => d.name === deviceName)
           if (!device?.modbusTcpConfig) return
           if (replace) device.modbusTcpConfig.ioGroups = []
 
-          for (const group of groups) {
-            const length = clampIOGroupLength(group.functionCode, group.length)
-            const errorHandling = resolveIOGroupErrorHandling(group.functionCode, group.errorHandling)
-            const ioPoints = seedIOPoints(group.functionCode, length, group.name)
-            device.modbusTcpConfig.ioGroups.push({ ...group, length, errorHandling, ioPoints })
-          }
+          device.modbusTcpConfig.ioGroups.push(...allocated)
         }),
       )
-      // One project-wide allocation assigns every address of the batch.
       getState().projectActions.recalculateIecAddresses()
       return ok({ imported: groups.length })
     },

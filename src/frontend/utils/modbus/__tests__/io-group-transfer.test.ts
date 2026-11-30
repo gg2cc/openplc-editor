@@ -11,6 +11,7 @@ import {
   parseIOGroupsCsv,
   parseIOGroupsFile,
   parseIOGroupsJson,
+  prepareIOGroupExport,
   serializeIOGroupsToCsv,
   serializeIOGroupsToJson,
 } from '../io-group-transfer'
@@ -32,6 +33,35 @@ const sample: IOGroupDraft[] = [
   },
   { name: 'Coils', functionCode: '15', cycleTime: 50, offset: '100', length: 16, errorHandling: 'keep-last-value' },
 ]
+
+describe('prepareIOGroupExport', () => {
+  const group = {
+    ...sample[0],
+    id: 'g',
+    length: 2,
+    ioPoints: [
+      { id: 'p0', name: 'p0', type: 'WORD', iecLocation: '%IW10', alias: '' },
+      { id: 'p1', name: 'p1', type: 'WORD', iecLocation: '%IW11', alias: '' },
+    ],
+  }
+
+  it('exports the assigned address of an automatically allocated group', () => {
+    const result = prepareIOGroupExport([group])
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    expect(parseIOGroupsCsv(serializeIOGroupsToCsv(result.groups)).groups[0].localStartAddress).toBe('%IW10')
+    expect(parseIOGroupsJson(serializeIOGroupsToJson(result.groups)).groups[0].localStartAddress).toBe('%IW10')
+  })
+
+  it('refuses to discard a non-contiguous or incomplete mapping', () => {
+    expect(
+      prepareIOGroupExport([
+        { ...group, ioPoints: [group.ioPoints[0], { ...group.ioPoints[1], iecLocation: '%IW12' }] },
+      ]),
+    ).toMatchObject({ ok: false })
+    expect(prepareIOGroupExport([{ ...group, ioPoints: [group.ioPoints[0]] }])).toMatchObject({ ok: false })
+  })
+})
 
 describe('parseCsv', () => {
   it('handles quoted delimiters, escaped quotes and embedded line breaks', () => {
@@ -320,6 +350,42 @@ describe('parseIOGroupsJson', () => {
 })
 
 describe('round trip', () => {
+  it.each([
+    ['CSV', serializeIOGroupsToCsv, parseIOGroupsCsv],
+    ['JSON', serializeIOGroupsToJson, parseIOGroupsJson],
+  ] as const)('%s preserves fixed word and bit addresses alongside automatic groups', (_format, serialize, parse) => {
+    const groups: IOGroupDraft[] = [
+      { ...sample[0], localStartAddress: '%IW200' },
+      { ...sample[2], localStartAddress: '%QX2.6' },
+      sample[1],
+    ]
+    const result = parse(serialize(groups))
+    expect(result.errors).toEqual([])
+    expect(result.groups).toEqual(groups)
+  })
+
+  it('rejects invalid local addresses without importing any groups', () => {
+    const csv = 'name,functionCode,length,localStartAddress\nGood,3,2,%IW200\nBad,3,2,%QW0\n'
+    const result = parseIOGroupsCsv(csv)
+    expect(result.groups).toEqual([])
+    expect(result.errors).toEqual([
+      { row: 3, field: 'localStartAddress', message: 'Function Code 3 requires a local address beginning with %IW.' },
+    ])
+    expect(
+      parseIOGroupsJson(envelope([{ name: 'Bad', functionCode: 3, localStartAddress: 200 }])).errors[0],
+    ).toMatchObject({
+      row: 1,
+      field: 'localStartAddress',
+    })
+  })
+
+  it('uses JSON version 2 for fixed addresses and accepts old files without them', () => {
+    const fixed = serializeIOGroupsToJson([{ ...sample[0], localStartAddress: '%IW200' }])
+    expect(JSON.parse(fixed).version).toBe(2)
+    expect(parseIOGroupsJson(envelope([sample[0]])).groups).toEqual([sample[0]])
+    expect(JSON.parse(serializeIOGroupsToJson(sample)).version).toBe(1)
+  })
+
   it('CSV export → import preserves every field, including quoted names', () => {
     const result = parseIOGroupsCsv(serializeIOGroupsToCsv(sample))
     expect(result.errors).toEqual([])
@@ -348,7 +414,7 @@ describe('round trip', () => {
 
   it('writes a BOM and CRLF line endings in CSV', () => {
     const csv = serializeIOGroupsToCsv(sample)
-    expect(csv.startsWith(`\uFEFF${HEADER}\r\n`)).toBe(true)
+    expect(csv.startsWith(`\uFEFF${HEADER},localStartAddress\r\n`)).toBe(true)
   })
 })
 

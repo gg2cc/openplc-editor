@@ -37,7 +37,7 @@ export interface RegistryChannel {
   /** Fixed hardware address (e.g. an Arduino pin). When set the channel is
    *  RESERVED at this literal address instead of being allocated. */
   pinned?: string
-  /** Keep this explicit user-selected address when legacy allocations are unpinned. */
+  /** Keep this assigned address when legacy allocations are unpinned. */
   userPinned?: boolean
   /**
    * Stable *semantic* identity that outlives this channel's presence in the

@@ -191,14 +191,16 @@ const ImportIOGroupsModal = ({ preview, existingGroupNames, onClose, onConfirm }
               <table className='w-full'>
                 <thead className='sticky top-0 bg-neutral-100 dark:bg-neutral-900'>
                   <tr>
-                    {['Name', 'Function Code', 'Cycle (ms)', 'Offset', 'Length', 'Error Handling'].map((title) => (
-                      <th
-                        key={title}
-                        className='px-2 py-1.5 text-left text-xs font-medium text-neutral-700 dark:text-neutral-300'
-                      >
-                        {title}
-                      </th>
-                    ))}
+                    {['Name', 'Function Code', 'Cycle (ms)', 'Offset', 'Length', 'Error Handling', 'Local Start'].map(
+                      (title) => (
+                        <th
+                          key={title}
+                          className='px-2 py-1.5 text-left text-xs font-medium text-neutral-700 dark:text-neutral-300'
+                        >
+                          {title}
+                        </th>
+                      ),
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -215,6 +217,9 @@ const ImportIOGroupsModal = ({ preview, existingGroupNames, onClose, onConfirm }
                       <td className='px-2 py-1 text-xs text-neutral-700 dark:text-neutral-300'>{group.length}</td>
                       <td className='px-2 py-1 text-xs text-neutral-700 dark:text-neutral-300'>
                         {isReadFunctionCode(group.functionCode) ? errorHandlingLabel(group.errorHandling) : '-'}
+                      </td>
+                      <td className='px-2 py-1 text-xs text-neutral-700 dark:text-neutral-300'>
+                        {group.localStartAddress ?? 'Auto'}
                       </td>
                     </tr>
                   ))}

@@ -141,7 +141,7 @@ describe('migrateToRegistry', () => {
 })
 
 describe('recalculateFromLegacy', () => {
-  it('recompacts a gap left by a removed group and keeps aliases following', () => {
+  it('preserves assigned Modbus addresses and aliases after another group is removed', () => {
     // Two modbus groups; the first (%IW0/%IW1) has been removed, leaving the
     // survivor at %IW2/%IW3 in the legacy data — a gap.
     const inputs: PoolInputs = {
@@ -163,14 +163,12 @@ describe('recalculateFromLegacy', () => {
       ],
     }
     const { registry } = recalculateFromLegacy(inputs)
-    // The survivor slides down to %IW0/%IW1 — gap reclaimed.
-    expect(registry.assignments[channelKey('modbus:d:g2', 'p0')]).toBe('%IW0')
-    expect(registry.assignments[channelKey('modbus:d:g2', 'p1')]).toBe('%IW1')
-    // The alias follows its channel to the new address.
-    expect(buildAliasIndex(registry).get('temp')).toBe('%IW0')
+    expect(registry.assignments[channelKey('modbus:d:g2', 'p0')]).toBe('%IW2')
+    expect(registry.assignments[channelKey('modbus:d:g2', 'p1')]).toBe('%IW3')
+    expect(buildAliasIndex(registry).get('temp')).toBe('%IW2')
   })
 
-  it('keeps hardware pins fixed while allocatable producers compact', () => {
+  it('keeps hardware pins and assigned Modbus addresses fixed', () => {
     const inputs: PoolInputs = {
       pinMapping: { pins: [{ address: '%IX0.2', alias: 'btn' }] },
       remoteDevices: [
@@ -179,7 +177,7 @@ describe('recalculateFromLegacy', () => {
     }
     const { registry } = recalculateFromLegacy(inputs)
     expect(registry.assignments[channelKey('pin-mapping', '%IX0.2')]).toBe('%IX0.2') // pinned stays
-    expect(registry.assignments[channelKey('modbus:d:g', 'p')]).toBe('%IX0.0') // compacts to lowest free
+    expect(registry.assignments[channelKey('modbus:d:g', 'p')]).toBe('%IX0.5')
   })
 
   it('keeps explicitly selected Modbus addresses pinned during recompaction', () => {
@@ -208,7 +206,7 @@ describe('recalculateFromLegacy', () => {
 
     expect(registry.assignments[channelKey('modbus:d:fixed', 'p0')]).toBe('%IW20')
     expect(registry.assignments[channelKey('modbus:d:fixed', 'p1')]).toBe('%IW21')
-    expect(registry.assignments[channelKey('modbus:d:automatic', 'p2')]).toBe('%IW0')
+    expect(registry.assignments[channelKey('modbus:d:automatic', 'p2')]).toBe('%IW22')
   })
 
   it('excludes inactive-kind producers under capability scoping', () => {
@@ -218,15 +216,15 @@ describe('recalculateFromLegacy', () => {
         { name: 'd', modbusTcpConfig: { ioGroups: [{ id: 'g', ioPoints: [{ id: 'p', iecLocation: '%QW5' }] }] } },
       ],
     }
-    // Target without pin mapping: pins drop out, modbus compacts to %QW0.
+    // Target without pin mapping: pins drop out but Modbus keeps its address.
     const { registry } = recalculateFromLegacy(inputs, { activeKinds: new Set(['modbus-tcp-remote']) })
     expect(registry.assignments[channelKey('pin-mapping', '%QW0')]).toBeUndefined()
-    expect(registry.assignments[channelKey('modbus:d:g', 'p')]).toBe('%QW0')
+    expect(registry.assignments[channelKey('modbus:d:g', 'p')]).toBe('%QW5')
   })
 })
 
 describe('unpinAllocatableChannels', () => {
-  it('clears pinned on everything except hardware pins', () => {
+  it('keeps hardware pins and assigned Modbus channels pinned', () => {
     const inputs: PoolInputs = {
       pinMapping: { pins: [{ address: '%IX0.0' }] },
       remoteDevices: [
@@ -238,25 +236,22 @@ describe('unpinAllocatableChannels', () => {
     const pins = unpinned.consumers.find((c) => c.kind === 'pin-mapping')!
     const modbus = unpinned.consumers.find((c) => c.kind === 'modbus-tcp-remote')!
     expect(pins.channels[0].pinned).toBe('%IX0.0') // hardware pin stays pinned
-    expect(modbus.channels[0].pinned).toBeUndefined() // freed for compaction
+    expect(modbus.channels[0].pinned).toBe('%IW0')
   })
 
   it('unpins only the requested kinds, keeping others as fixed constraints', () => {
     const inputs: PoolInputs = {
       pinMapping: { pins: [{ address: '%QW0' }] },
-      vendorIoMapping: { entries: [{ slot: 1, channelName: 'a', iecAddress: '%QW1' }] },
+      vendorIoMapping: { entries: [{ slot: 1, channelName: 'a', iecAddress: '%QW8' }] },
       remoteDevices: [
         { name: 'd', modbusTcpConfig: { ioGroups: [{ id: 'g', ioPoints: [{ id: 'p', iecLocation: '%QW5' }] }] } },
       ],
     }
-    // Reallocate ONLY modbus; pins (%QW0) and VPP (%QW1) stay pinned, so the
-    // modbus point compacts to the next free slot after them: %QW2.
-    const reg = recalculate(
-      unpinAllocatableChannels(migrateToRegistry(inputs), new Set(['modbus-tcp-remote'])),
-    ).registry
+    // Reallocate only VPP; pins and Modbus remain at their assigned addresses.
+    const reg = recalculate(unpinAllocatableChannels(migrateToRegistry(inputs), new Set(['vpp-io']))).registry
     expect(reg.assignments[channelKey('pin-mapping', '%QW0')]).toBe('%QW0')
     expect(reg.assignments[channelKey('vpp-slot-1', 'a')]).toBe('%QW1')
-    expect(reg.assignments[channelKey('modbus:d:g', 'p')]).toBe('%QW2')
+    expect(reg.assignments[channelKey('modbus:d:g', 'p')]).toBe('%QW5')
   })
 
   it('leaves already-unpinned channels untouched', () => {

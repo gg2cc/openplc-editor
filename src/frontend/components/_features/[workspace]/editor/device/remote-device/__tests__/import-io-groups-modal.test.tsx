@@ -32,6 +32,15 @@ function setup(names: string[], rows: number[], existingGroupNames: string[]) {
 }
 
 describe('ImportIOGroupsModal', () => {
+  it('shows fixed local addresses in the import preview', () => {
+    const value = preview(['A'], [2])
+    value.result.groups[0].localStartAddress = '%IW200'
+    render(
+      <ImportIOGroupsModal preview={value} existingGroupNames={[]} onClose={jest.fn()} onConfirm={jest.fn()} />,
+    )
+    expect(screen.getByText('%IW200')).toBeTruthy()
+  })
+
   it('appends a clean file', () => {
     const { onConfirm, importButton } = setup(['A', 'B'], [2, 3], ['Other'])
     expect(importButton.disabled).toBe(false)

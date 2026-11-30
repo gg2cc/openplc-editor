@@ -69,7 +69,7 @@ interface RegistryChannel {
   class: { direction: 'I'|'Q'|'M'; size: 'X'|'B'|'W'|'D'|'L' }
   alias?: string                             // unique system-wide; empty = none
   pinned?: string                            // fixed hardware address → reserved, not allocated
-  userPinned?: boolean                       // explicit Modbus local start survives auto-recompaction
+  userPinned?: boolean                       // assigned Modbus addresses survive recalculation
 }
 ```
 
@@ -110,11 +110,11 @@ to call on every mutation, on project load, and pre-compile.
 Determinism (stable order + stable channel order) guarantees reproducible
 results across sessions, so a re-open never gratuitously renumbers.
 
-Modbus IO groups without a `localStartAddress` remain auto-allocated. An
-explicit `localStartAddress` pins that group's contiguous point range; these
-user-selected addresses survive the legacy-seed unpin step, and automatic
-groups compact around them. Conflicting explicit ranges are rejected before
-the project is mutated.
+Modbus IO groups without a `localStartAddress` are assigned a contiguous
+range once when created. All existing Modbus point addresses, including
+automatic ones in older projects, remain fixed during recalculation. A
+conflicting range is rejected before the project is mutated. Extending an
+existing group is rejected if its next contiguous addresses are occupied.
 
 ### 5.1 Capability scoping vs. unresolved targets
 `allocateAddresses` returns `{ assignments, conflicts, slotCounts }`.
@@ -141,8 +141,9 @@ they contribute nothing here — the same exception `assignments` makes.
 
 Allocation is scoped to the consumer kinds the active target supports
 (`allocateAddresses`'s `activeKinds`). Deactivating a kind is deliberate and
-load-bearing: switching to a board without VPP frees the VPP space, and the
-still-active producers compact into it on the next recalculation.
+load-bearing: switching to a board without VPP frees the VPP space, and
+movable producers can compact into it on the next recalculation. Assigned
+Modbus addresses do not move.
 
 The invariant that makes that safe:
 
@@ -162,18 +163,14 @@ So the store distinguishes the two cases (`allocationCapabilities` /
 `activeKindsForAllocation` in the project slice): a target that **answered** is
 honoured exactly as declared; a target that **didn't resolve** allocates with
 every producer active (`ALL_ADDRESS_PRODUCERS_ACTIVE`). Permissive is the safe
-direction — the worst case is compaction for a producer the eventual target
-turns out not to support, and selecting that target recalculates anyway.
+direction — movable producers may compact, and selecting that target
+recalculates anyway.
 
 **The consequence to be aware of:** a project authored while the target is
 unresolved allocates with every producer active, so once the package is
-installed and the target resolves, capabilities can shrink and the addresses
-**recompact on that first open**. For alias-bound variables that is
-transparent — it is the whole reason the registry exists. For a variable bound
-to a literal `%addr` the binding does not follow, and the amber
-orphan/collision glyph on the location cell is what surfaces it. That is
-acceptable, and strictly better than the previous symptom (stale addresses,
-reported as success), but it is not derivable from the invariant alone.
+installed and the target resolves, capabilities can shrink and movable
+producers can recompact. Existing Modbus point addresses are retained; any
+collision between fixed mappings is reported.
 
 Capability scoping is the **single authority** on which producers are active:
 no kind is ever forced on in a provisional pool. That holds because every
@@ -233,9 +230,8 @@ absent, run a **one-shot pure migration**:
    non-aliased address stay as manual literals; variables already using an
    alias are unchanged.
 3. **Unpin.** After adoption, clear the temporary `pinned` seeds on the
-   allocatable (non-hardware) channels so subsequent edits can compact
-   gaps. Genuine hardware pins (pin-mapping) and explicit user-selected
-   Modbus starts stay pinned.
+   movable channels so subsequent edits can compact gaps. Hardware pins and
+   all previously assigned Modbus point addresses stay pinned.
 4. **Strip** the now-migrated address/alias fields from producer records
    and write the `addressRegistry` section. Bump a project schema version
    so the migration runs exactly once.
@@ -300,8 +296,9 @@ Shipped on `feat/central-iec-address-registry` (editor + web, byte-identical):
   `restoreAliasesFromMemory`, keyed `moduleId:slot:channel`, also for the
   entries an embedded configurator's station produces; held in the store, never
   serialized, reset on a fresh project).
-- **Central action** `recalculateIecAddresses` reallocates **VPP + Modbus +
-  EtherCAT** together (`ALLOCATED_KINDS`), capability-scoped, restoring aliases
+- **Central action** `recalculateIecAddresses` recalculates **VPP + Modbus +
+  EtherCAT** together (`ALLOCATED_KINDS`), preserving assigned Modbus addresses
+  and reallocating movable channels, capability-scoped, restoring aliases
   from the session memory, and writes addresses + aliases back to each
   producer (VPP `io-mapping`, Modbus `ioPoints`, EtherCAT `channelMappings`).
   Invoked from every producer mutation and on target switch.
@@ -312,8 +309,7 @@ Shipped on `feat/central-iec-address-registry` (editor + web, byte-identical):
   whenever the pin address signature changes (alias-only and pin-number-only
   edits skip it). Without that, `removePin` slid the freed slot to the end of
   the pin block and left it stranded, and `createNewPin` could mint an address
-  already held by a VPP or Modbus channel — an unreported two-producer
-  collision.
+  already held by a VPP or Modbus channel. Fixed mapping collisions are reported.
 - **Unresolved targets** allocate permissively rather than as if the target
   supported nothing — see §5.2.
 - **Aliases** resolve to concrete IEC addresses **in the editor** (each

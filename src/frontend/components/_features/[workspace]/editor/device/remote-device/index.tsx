@@ -34,6 +34,7 @@ import {
   type IOGroupDraft,
   type IOGroupTransferFormat,
   parseIOGroupsFile,
+  prepareIOGroupExport,
   serializeIOGroupsToCsv,
   serializeIOGroupsToJson,
 } from '../../../../../../utils/modbus/io-group-transfer'
@@ -389,7 +390,9 @@ const IOGroupModal = ({ isOpen, onClose, onSubmit, editingGroup, otherGroupNames
               )}
             >
               {localAddressValidation.ok
-                ? `Leave blank to auto-assign. FC ${functionCode} uses ${localAddressPrefix}.`
+                ? editingGroup
+                  ? `Leave blank to keep the current addresses. FC ${functionCode} uses ${localAddressPrefix}.`
+                  : `Leave blank to assign once automatically. FC ${functionCode} uses ${localAddressPrefix}.`
                 : localAddressValidation.message}
             </p>
           </div>
@@ -934,7 +937,12 @@ const RemoteDeviceEditor = () => {
   const handleExport = useCallback(
     (format: IOGroupTransferFormat) => {
       if (ioGroups.length === 0) return
-      const content = format === 'csv' ? serializeIOGroupsToCsv(ioGroups) : serializeIOGroupsToJson(ioGroups)
+      const prepared = prepareIOGroupExport(ioGroups)
+      if (!prepared.ok) {
+        toast({ title: 'Export failed', description: prepared.message, variant: 'fail' })
+        return
+      }
+      const content = format === 'csv' ? serializeIOGroupsToCsv(prepared.groups) : serializeIOGroupsToJson(prepared.groups)
       downloadTextFile(buildIOGroupExportFileName(deviceName, format), content, IO_GROUP_FILE_MIME_TYPES[format])
     },
     [ioGroups, deviceName],

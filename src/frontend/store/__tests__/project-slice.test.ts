@@ -22,6 +22,12 @@ import type {
 } from '../../../middleware/shared/ports/types'
 import { defaultSerialConfig, validateSerialConfigs } from '../../../middleware/shared/utils/serial-config'
 import { generateIecVariablesToString } from '../../utils/generate-iec-variables-to-string'
+import {
+  parseIOGroupsCsv,
+  parseIOGroupsJson,
+  serializeIOGroupsToCsv,
+  serializeIOGroupsToJson,
+} from '../../utils/modbus/io-group-transfer'
 import { serializeDataTypeToText } from '../../utils/PLC/data-type-serializer'
 import { createConsoleSlice } from '../slices/console'
 import { createDeviceSlice } from '../slices/device'
@@ -2921,6 +2927,18 @@ describe('createProjectSlice', () => {
       expect(store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups).toHaveLength(1)
     })
 
+    it('rejects a fixed address that would displace an automatically assigned group', () => {
+      seedRemoteDevice(store, makeRemoteDevice('Dev1'))
+      store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('auto', '3', 2))
+      const result = store
+        .getState()
+        .projectActions.addIOGroup('Dev1', { ...makeIOGroup('fixed', '3', 1), localStartAddress: '%IW1' })
+      expect(result).toMatchObject({ ok: false, title: 'Local address conflict' })
+      const groups = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups
+      expect(groups).toHaveLength(1)
+      expect(groups[0].ioPoints!.map((point) => point.iecLocation)).toEqual(['%IW0', '%IW1'])
+    })
+
     it('rejects a fixed local address whose IEC type does not match the function code', () => {
       seedRemoteDevice(store, makeRemoteDevice('Dev1'))
 
@@ -3088,7 +3106,7 @@ describe('createProjectSlice', () => {
       expect(groups[1].ioPoints![1].iecLocation).toBe('%IW3')
     })
 
-    it('recompacts bit addresses project-wide, closing a pre-existing gap', () => {
+    it('preserves a pre-existing gap while allocating a new group', () => {
       // A pre-existing group carries a manual gap (%IX0.0 then %IX0.2).
       const device = makeRemoteDevice('Dev1')
       device.modbusTcpConfig!.ioGroups = [
@@ -3108,13 +3126,10 @@ describe('createProjectSlice', () => {
       ]
       seedRemoteDevice(store, device)
 
-      // Adding a group triggers the central recalculation: the whole Modbus
-      // space re-packs, so the pre-existing group closes its gap
-      // (%IX0.0/%IX0.1) and the new group packs right after (%IX0.2/%IX0.3).
       store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('g2', '1', 2))
       const groups = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups
-      expect(groups[0].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IX0.0', '%IX0.1'])
-      expect(groups[1].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IX0.2', '%IX0.3'])
+      expect(groups[0].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IX0.0', '%IX0.2'])
+      expect(groups[1].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IX0.3', '%IX0.4'])
     })
 
     it('ignores VPP claims on a target whose caps do not include vppIo', () => {
@@ -3209,6 +3224,17 @@ describe('createProjectSlice', () => {
       expect(addressesOf(groupsOf())).toEqual(['%IW0', '%IW1', '%IW2', '%IW3', '%IW4'])
     })
 
+    it('can use an earlier small gap after allocating a larger contiguous group', () => {
+      seedRemoteDevice(store, makeRemoteDevice('Dev1'))
+      const groups = [
+        { ...makeIOGroup('fixed', '3', 1), localStartAddress: '%IW1' },
+        makeIOGroup('large', '3', 2),
+        makeIOGroup('small', '3', 1),
+      ]
+      expect(store.getState().projectActions.importIOGroups('Dev1', groups).ok).toBe(true)
+      expect(addressesOf(groupsOf())).toEqual(['%IW1', '%IW2', '%IW3', '%IW0'])
+    })
+
     it('replaces the existing groups and reuses their addresses', () => {
       seedRemoteDevice(store, makeRemoteDevice('Dev1'))
       store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('old', '3', 3))
@@ -3218,6 +3244,98 @@ describe('createProjectSlice', () => {
       expect(result.ok).toBe(true)
       expect(groupsOf().map((g) => g.id)).toEqual(['new'])
       expect(addressesOf(groupsOf())[0]).toBe('%IW0')
+    })
+
+    it.each([
+      ['CSV', serializeIOGroupsToCsv, parseIOGroupsCsv],
+      ['JSON', serializeIOGroupsToJson, parseIOGroupsJson],
+    ] as const)(
+      'imports %s fixed addresses and allocates automatic groups around them',
+      (_format, serialize, parse) => {
+        seedRemoteDevice(store, makeRemoteDevice('Dev1'))
+        const original = [
+          { ...makeIOGroup('auto', '3', 2) },
+          { ...makeIOGroup('fixed', '3', 2), localStartAddress: '%IW1' },
+          { ...makeIOGroup('bits', '1', 3), localStartAddress: '%IX2.6' },
+        ]
+        const parsed = parse(serialize(original))
+        expect(parsed.errors).toEqual([])
+        const imported = parsed.groups.map((group) => ({ ...makeIOGroup(group.name), ...group }))
+        expect(store.getState().projectActions.importIOGroups('Dev1', imported).ok).toBe(true)
+        expect(groupsOf().map((group) => group.localStartAddress)).toEqual([undefined, '%IW1', '%IX2.6'])
+        expect(addressesOf(groupsOf())).toEqual(['%IW3', '%IW4', '%IW1', '%IW2', '%IX2.6', '%IX2.7', '%IX3.0'])
+        store.getState().projectActions.recalculateIecAddresses()
+        expect(addressesOf(groupsOf())).toEqual(['%IW3', '%IW4', '%IW1', '%IW2', '%IX2.6', '%IX2.7', '%IX3.0'])
+      },
+    )
+
+    it('rejects overlapping imported ranges and existing fixed claims without changing the device', () => {
+      seedRemoteDevice(store, makeRemoteDevice('Dev1'))
+      store.getState().projectActions.addIOGroup('Dev1', { ...makeIOGroup('old', '3', 2), localStartAddress: '%IW10' })
+      const overlapExisting = store
+        .getState()
+        .projectActions.importIOGroups('Dev1', [{ ...makeIOGroup('new', '3', 2), localStartAddress: '%IW11' }])
+      expect(overlapExisting).toMatchObject({ ok: false, title: 'Local address conflict' })
+      expect(groupsOf().map((group) => group.id)).toEqual(['old'])
+
+      const overlapBatch = store.getState().projectActions.importIOGroups(
+        'Dev1',
+        [
+          { ...makeIOGroup('first', '3', 2), localStartAddress: '%IW20' },
+          { ...makeIOGroup('second', '3', 2), localStartAddress: '%IW21' },
+        ],
+        { replace: true },
+      )
+      expect(overlapBatch).toMatchObject({ ok: false, title: 'Local address conflict' })
+      expect(groupsOf().map((group) => group.id)).toEqual(['old'])
+
+      expect(
+        store
+          .getState()
+          .projectActions.importIOGroups(
+            'Dev1',
+            [{ ...makeIOGroup('replacement', '3', 2), localStartAddress: '%IW10' }],
+            { replace: true },
+          ).ok,
+      ).toBe(true)
+      expect(addressesOf(groupsOf())).toEqual(['%IW10', '%IW11'])
+    })
+
+    it('rejects an import that overlaps an existing automatically assigned address', () => {
+      seedRemoteDevice(store, makeRemoteDevice('Dev1'))
+      store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('old', '3', 2))
+      const result = store
+        .getState()
+        .projectActions.importIOGroups('Dev1', [{ ...makeIOGroup('new', '3', 1), localStartAddress: '%IW1' }])
+      expect(result).toMatchObject({ ok: false, title: 'Local address conflict' })
+      expect(addressesOf(groupsOf())).toEqual(['%IW0', '%IW1'])
+    })
+
+    it('rejects an invalid fixed address before replacing existing groups', () => {
+      seedRemoteDevice(store, makeRemoteDevice('Dev1'))
+      store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('old', '3', 1))
+      const result = store
+        .getState()
+        .projectActions.importIOGroups('Dev1', [{ ...makeIOGroup('invalid', '3', 1), localStartAddress: '%QW0' }], {
+          replace: true,
+        })
+      expect(result).toMatchObject({ ok: false, title: 'Invalid local start address' })
+      expect(groupsOf().map((group) => group.id)).toEqual(['old'])
+    })
+
+    it("does not release another device's fixed addresses when replacing", () => {
+      seedRemoteDevice(store, makeRemoteDevice('Dev1'))
+      seedRemoteDevice(store, makeRemoteDevice('Dev2'))
+      store
+        .getState()
+        .projectActions.addIOGroup('Dev2', { ...makeIOGroup('other', '3', 1), localStartAddress: '%IW30' })
+      const result = store
+        .getState()
+        .projectActions.importIOGroups('Dev1', [{ ...makeIOGroup('new', '3', 1), localStartAddress: '%IW30' }], {
+          replace: true,
+        })
+      expect(result).toMatchObject({ ok: false, title: 'Local address conflict' })
+      expect(groupsOf()).toEqual([])
     })
 
     it('applies the same invariants as addIOGroup', () => {
@@ -3300,6 +3418,16 @@ describe('createProjectSlice', () => {
       expect(store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups[0].name).toBe('renamed')
     })
 
+    it('preserves assigned addresses when editing an automatic group after a gap appears', () => {
+      seedRemoteDevice(store, makeRemoteDevice('Dev1'))
+      store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('first', '3', 2))
+      store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('second', '3', 2))
+      store.getState().projectActions.deleteIOGroup('Dev1', 'first')
+      expect(store.getState().projectActions.updateIOGroup('Dev1', 'second', { cycleTime: 500 }).ok).toBe(true)
+      const group = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups[0]
+      expect(group.ioPoints!.map((point) => point.iecLocation)).toEqual(['%IW2', '%IW3'])
+    })
+
     it('updates or clears a fixed local start address', () => {
       seedRemoteDevice(store, makeRemoteDevice('Dev1'))
       store
@@ -3316,7 +3444,7 @@ describe('createProjectSlice', () => {
       expect(cleared.ok).toBe(true)
       group = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups[0]
       expect(group.localStartAddress).toBeUndefined()
-      expect(group.ioPoints!.map((point) => point.iecLocation)).toEqual(['%IW0', '%IW1'])
+      expect(group.ioPoints!.map((point) => point.iecLocation)).toEqual(['%IW200', '%IW201'])
     })
 
     it('does nothing when group not found', () => {
@@ -3352,25 +3480,32 @@ describe('createProjectSlice', () => {
       expect(points[0].iecLocation).toBe('%IW0')
     })
 
-    it('re-derives addresses under the new prefix when the function code changes', () => {
+    it('requires an explicit address when the function code changes address area', () => {
       seedRemoteDevice(store, makeRemoteDevice('Dev1'))
       store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('g1', '3', 2)) // FC3 -> %IW
-      store.getState().projectActions.updateIOGroup('Dev1', 'g1', { functionCode: '1' }) // FC1 -> %IX
+      const result = store.getState().projectActions.updateIOGroup('Dev1', 'g1', { functionCode: '1' })
+      expect(result).toMatchObject({ ok: false, title: 'Local address required' })
       const points = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups[0].ioPoints!
-      expect(points.map((p) => p.iecLocation)).toEqual(['%IX0.0', '%IX0.1'])
+      expect(points.map((p) => p.iecLocation)).toEqual(['%IW0', '%IW1'])
+      expect(
+        store.getState().projectActions.updateIOGroup('Dev1', 'g1', { functionCode: '1', localStartAddress: '%IX2.0' })
+          .ok,
+      ).toBe(true)
+      const updated = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups[0].ioPoints!
+      expect(updated.map((p) => p.iecLocation)).toEqual(['%IX2.0', '%IX2.1'])
     })
 
-    it('recompacts sibling groups project-wide after an edit (central registry)', () => {
+    it('rejects growth when the next address is occupied without moving either group', () => {
       seedRemoteDevice(store, makeRemoteDevice('Dev1'))
       store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('g1', '3', 2)) // %IW0,1
       store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('g2', '3', 2)) // %IW2,3
 
-      // Grow g1 to 3 points. The central recalculation re-packs the whole
-      // Modbus space in group order: g1 → %IW0/1/2, g2 slides to %IW3/4.
-      store.getState().projectActions.updateIOGroup('Dev1', 'g1', { length: 3 })
+      const result = store.getState().projectActions.updateIOGroup('Dev1', 'g1', { length: 3 })
+      expect(result).toMatchObject({ ok: false, title: 'Cannot extend IO group' })
       const groups = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups
-      expect(groups[0].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IW0', '%IW1', '%IW2'])
-      expect(groups[1].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IW3', '%IW4'])
+      expect(groups[0].length).toBe(2)
+      expect(groups[0].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IW0', '%IW1'])
+      expect(groups[1].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IW2', '%IW3'])
     })
 
     it('preserves point aliases positionally when regenerating', () => {
@@ -3417,7 +3552,7 @@ describe('createProjectSlice', () => {
     it('forces a single point when the function code becomes single-element (FC 5)', () => {
       seedRemoteDevice(store, makeRemoteDevice('Dev1'))
       store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('g1', '3', 4)) // FC3 -> %IW
-      store.getState().projectActions.updateIOGroup('Dev1', 'g1', { functionCode: '5' }) // FC5 -> %QX, single
+      store.getState().projectActions.updateIOGroup('Dev1', 'g1', { functionCode: '5', localStartAddress: '%QX0.0' })
       const group = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups[0]
       expect(group.length).toBe(1)
       expect(group.ioPoints!.map((p) => p.iecLocation)).toEqual(['%QX0.0'])
@@ -3434,7 +3569,7 @@ describe('createProjectSlice', () => {
     it('resets error handling when a read group becomes a write group', () => {
       seedRemoteDevice(store, makeRemoteDevice('Dev1'))
       store.getState().projectActions.addIOGroup('Dev1', { ...makeIOGroup('g1', '3', 2), errorHandling: 'set-to-zero' })
-      store.getState().projectActions.updateIOGroup('Dev1', 'g1', { functionCode: '16' })
+      store.getState().projectActions.updateIOGroup('Dev1', 'g1', { functionCode: '16', localStartAddress: '%QW0' })
       const group = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups[0]
       expect(group.errorHandling).toBe('keep-last-value')
     })
@@ -3470,15 +3605,14 @@ describe('createProjectSlice', () => {
       expect(result.ok).toBe(true)
     })
 
-    it('recompacts the surviving groups into the freed slots (bug #4)', () => {
+    it('keeps surviving groups at their assigned addresses', () => {
       seedRemoteDevice(store, makeRemoteDevice('Dev1'))
       store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('g1', '3', 2)) // %IW0,1
       store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('g2', '3', 2)) // %IW2,3
       store.getState().projectActions.deleteIOGroup('Dev1', 'g1')
       const groups = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups
       expect(groups).toHaveLength(1)
-      // g2 slides down into the freed slots — no gap left behind.
-      expect(groups[0].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IW0', '%IW1'])
+      expect(groups[0].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IW2', '%IW3'])
     })
   })
 
@@ -3521,7 +3655,7 @@ describe('createProjectSlice', () => {
       })
     }
 
-    it('recompacts after a delete even when the board id does not resolve', () => {
+    it('keeps assigned addresses after a delete when the board id does not resolve', () => {
       seedRuntimeV4Board(store)
       seedRemoteDevice(store, makeRemoteDevice('Dev1'))
       store.getState().projectActions.addIOGroup('Dev1', makeIOGroup('g1', '3', 2)) // %IW0,1
@@ -3532,9 +3666,7 @@ describe('createProjectSlice', () => {
 
       store.getState().projectActions.deleteIOGroup('Dev1', 'g1')
 
-      // Used to keep %IW2,3 — every consumer was filtered out of allocation,
-      // so the recompaction wrote nothing and reported success.
-      expect(addressesOf()).toEqual(['%IW0', '%IW1'])
+      expect(addressesOf()).toEqual(['%IW2', '%IW3'])
     })
 
     it('does not mint duplicate addresses when the board id does not resolve', () => {
@@ -3559,13 +3691,13 @@ describe('createProjectSlice', () => {
       expect(addressesOf()).toEqual(['%IW4', '%IW5'])
     })
 
-    it('compacts the same gap once the target is merely unresolved', () => {
+    it('preserves addresses when the target is unresolved', () => {
       selectUnresolvedBoard(store)
       seedDeviceAt('Dev1', ['%IW4', '%IW5'])
 
       store.getState().projectActions.recalculateIecAddresses()
 
-      expect(addressesOf()).toEqual(['%IW0', '%IW1'])
+      expect(addressesOf()).toEqual(['%IW4', '%IW5'])
     })
 
     it('stays quiet when the target resolves', () => {
@@ -3637,7 +3769,7 @@ describe('createProjectSlice', () => {
       seedRuntimeV4Board(store)
     })
 
-    it('recompacts across devices when a whole device is removed', () => {
+    it('keeps addresses across devices when a whole device is removed', () => {
       seedRemoteDevice(store, makeRemoteDevice('A'))
       seedRemoteDevice(store, makeRemoteDevice('B'))
       store.getState().projectActions.addIOGroup('A', makeIOGroup('ga', '3', 2)) // %IW0,1
@@ -3645,8 +3777,21 @@ describe('createProjectSlice', () => {
       store.getState().projectActions.deleteRemoteDevice('A')
       const devices = store.getState().project.data.remoteDevices!
       expect(devices).toHaveLength(1)
-      // B's group reclaims device A's freed addresses project-wide.
-      expect(devices[0].modbusTcpConfig!.ioGroups[0].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IW0', '%IW1'])
+      expect(devices[0].modbusTcpConfig!.ioGroups[0].ioPoints!.map((p) => p.iecLocation)).toEqual(['%IW2', '%IW3'])
+    })
+
+    it('reports an existing fixed mapping conflict without moving Modbus points', () => {
+      const device = makeRemoteDevice('Dev1')
+      const point = { id: 'p', name: 'p', type: 'WORD', iecLocation: '%IW10', alias: '' }
+      device.modbusTcpConfig!.ioGroups = [
+        { ...makeIOGroup('first', '3', 1), ioPoints: [point] },
+        { ...makeIOGroup('second', '3', 1), ioPoints: [{ ...point, id: 'p2' }] },
+      ]
+      seedRemoteDevice(store, device)
+      const result = store.getState().projectActions.recalculateIecAddresses()
+      expect(result).toMatchObject({ ok: false, title: 'Local address conflict' })
+      const groups = store.getState().project.data.remoteDevices![0].modbusTcpConfig!.ioGroups
+      expect(groups.map((group) => group.ioPoints![0].iecLocation)).toEqual(['%IW10', '%IW10'])
     })
 
     it('is a benign no-op with no remote devices', () => {

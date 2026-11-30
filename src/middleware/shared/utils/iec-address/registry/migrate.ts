@@ -11,8 +11,8 @@
  * first `recalculate` reproduces exactly today's addresses (nothing moves on
  * open). The store then:
  *   1. adopts program variables onto the aliases at these legacy addresses,
- *   2. calls `unpinAllocatableChannels` to release the seeds on everything
- *      except real hardware pins, and
+ *   2. calls `unpinAllocatableChannels` to release movable seeds while
+ *      retaining hardware pins and already assigned Modbus addresses, and
  *   3. recalculates (capability-scoped), after which allocatable producers
  *      compact and alias-bound variables follow their moved addresses.
  */
@@ -176,7 +176,7 @@ export function migrateToRegistry(inputs: PoolInputs): IecAddressRegistry {
           point.iecLocation,
           point.alias,
           modbusMemoryKey(deviceName, groupId, point.id),
-          Boolean(group.localStartAddress),
+          true,
         )
         if (channel) channels.push(channel)
       }
@@ -239,7 +239,7 @@ export function migrateToRegistry(inputs: PoolInputs): IecAddressRegistry {
 /**
  * Release the migration seeds so a subsequent `recalculate` can compact.
  *
- * By default every channel EXCEPT real hardware pins (`pin-mapping`) is
+ * By default every channel except hardware pins and user-pinned channels is
  * unpinned. Pass `onlyKinds` to unpin just those consumer kinds and keep
  * everything else pinned — used when reallocating a subset of producers
  * (e.g. only remote devices) while treating pins and VPP as fixed
@@ -271,11 +271,11 @@ export function unpinAllocatableChannels(
  *   1. derive the consumer structure + aliases from the current producers
  *      (`migrateToRegistry` — everything seeded at its present address),
  *   2. release the seeds on allocatable channels (`unpinAllocatableChannels`
- *      keeps only real hardware pins fixed),
+ *      keeps hardware pins and assigned Modbus addresses fixed),
  *   3. re-allocate, capability-scoped, so freed slots are reclaimed and
  *      inactive-kind producers drop out.
  *
- * The result is the fresh registry (gapless, target-scoped) plus any
+ * The result is the fresh target-scoped registry plus any
  * pinned-address conflicts. Aliases ride along on their channels, so the
  * caller's variable reconciliation makes program variables follow.
  */
