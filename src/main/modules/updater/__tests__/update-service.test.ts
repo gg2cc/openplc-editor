@@ -14,7 +14,7 @@ import {
 } from '../update-service'
 
 const SHA = 'a'.repeat(64)
-const BASE = 'https://github.com/Autonomy-Logic/openplc-editor/releases/download/v4.3.3/'
+const BASE = 'https://github.com/gg2cc/openplc-editor/releases/download/v4.3.3/'
 
 /** `null` for an asset GitHub gave no digest. */
 function asset(name: string, digest: string | null = `sha256:${SHA}`): ReleaseAsset {
@@ -268,7 +268,7 @@ describe('manual check', () => {
     h.press(0)
     await h.service.checkNow()
     expect(messages(h)).toEqual(['Could not check for updates'])
-    expect(h.openExternal).toHaveBeenCalledWith(RELEASES_URL)
+    expect(h.openExternal).toHaveBeenCalledWith('https://github.com/gg2cc/openplc-editor/releases/latest')
   })
 
   it('in a development build only says updates are off', async () => {

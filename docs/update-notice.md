@@ -57,7 +57,7 @@ installer (`nsis` in `electron-builder.json`, `assets/installer.nsh`):
 
 ## Where the version comes from
 
-- **Stable builds** read `GET /repos/Autonomy-Logic/openplc-editor/releases/latest`,
+- **Stable builds** read `GET /repos/gg2cc/openplc-editor/releases/latest`,
   which never returns a prerelease or a draft.
 - **rc and beta builds** (a version with `-`) read the 20 most recent releases
   and take the newest, so an rc hears of the next rc as well as of the stable.
@@ -67,7 +67,7 @@ installer (`nsis` in `electron-builder.json`, `assets/installer.nsh`):
   (`app.runningUnderARM64Translation`) is offered the Apple silicon `.dmg`, and
   the Intel one only when the release has none; Windows on ARM running the x64
   build stays on x64 until installing ARM64 over it is tested. Only files under
-  `https://github.com/Autonomy-Logic/openplc-editor/releases/download/` are
+  `https://github.com/gg2cc/openplc-editor/releases/download/` are
   ever downloaded.
 - Integrity: GitHub stores a `sha256:` digest for every uploaded asset and the
   API returns it; the download is hashed while it is written and compared.
@@ -114,17 +114,7 @@ the field would install it without asking.
 
 Unit tests: `npx jest --config jest.config.json --no-coverage src/main/modules/updater`.
 
-End to end, against the real releases: package the editor with an older
-version, so the latest release is newer than it, and run it isolated.
-
-```bash
-npm run build
-npx electron-builder --linux AppImage --x64 --publish never -c.extraMetadata.version=4.3.1
-mkdir -p /tmp/upd/home && HOME=/tmp/upd/home XDG_CONFIG_HOME=/tmp/upd/config \
-  ./release/build/*.AppImage
-```
-
-About a minute after start the button appears; clicking it downloads the
-latest AppImage into `/tmp/upd/home/Downloads` and checks its sha256. Point
-`HOME` at a scratch directory, so neither your settings nor your `openplc-cli`
-shim are touched.
+End to end, package an older version and run it with an isolated user profile.
+The repository's release must contain an installer for the platform under
+test. About a minute after start the button appears; clicking it downloads
+the installer and checks its sha256.

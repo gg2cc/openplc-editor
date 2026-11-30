@@ -30,6 +30,24 @@ describe('pickInstaller', () => {
     const elsewhere = ASSETS.map((asset) => ({ ...asset, url: `https://example.com/${asset.name}` }))
     expect(pickInstaller(elsewhere, 'linux', 'x64')).toBeNull()
   })
+
+  it('accepts a Huizhen Windows release but not an official release', () => {
+    const name = 'OpenPLC.Editor_4.4.0-huiz1130.exe'
+    const asset = {
+      name,
+      url: `https://github.com/gg2cc/openplc-editor/releases/download/v4.4.0-huiz1130/${name}`,
+      size: 1,
+      digest: undefined,
+    }
+    expect(pickInstaller([asset], 'win32', 'x64')).toEqual(asset)
+    expect(
+      pickInstaller(
+        [{ ...asset, url: `https://github.com/Autonomy-Logic/openplc-editor/releases/download/v4.4.0/${name}` }],
+        'win32',
+        'x64',
+      ),
+    ).toBeNull()
+  })
 })
 
 describe('sha256Of', () => {
