@@ -297,7 +297,7 @@ export function migrateToRegistry(inputs: PoolInputs): IecAddressRegistry {
               for (let mappingIndex = 0; mappingIndex < (pdos[pdoIndex].mapping?.length ?? 0); mappingIndex++) {
                 const mapping = pdos[pdoIndex].mapping![mappingIndex]
                 addCanopenAddress(
-                  `${pdoKind}:${pdoIndex}:mapping:${mappingIndex}`,
+                  `slave:${slaveIndex}:${pdoKind}:${pdoIndex}:mapping:${mappingIndex}`,
                   mapping.plcAddress ?? mapping.binding?.iecAddress,
                 )
               }
