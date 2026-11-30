@@ -15,6 +15,9 @@ env:
   NODE_VERSION: '22.x'
 
 jobs:
+  # =============================================================================
+  # Release trust module - tag builds only; every other run bundles the development module
+  # =============================================================================
   trust-module:
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
@@ -60,14 +63,17 @@ jobs:
   # Windows Build - x64
   # =============================================================================
   build-windows-x64:
-    needs: [trust-module]
-    # Pinned alongside the supported Windows toolchain for the
-    # x64 build.  The Win-x64 build succeeded on
+    # Pinned alongside build-windows-arm64 (see the comment block on
+    # that job for the full story).  The Win-x64 build succeeded on
     # `windows-latest = windows-2025-vs2026` for v4.2.2, but the
     # underlying VS 2026 maxBuffer issue could trip x64 too on a
-    # future runner rotation.  Pinning this runner today is cheaper than
+    # future runner rotation.  Pinning both today is cheaper than
     # debugging the same class of failure again in a few months.
+    needs: trust-module
     runs-on: windows-2022
+    if: ${{ !cancelled() && (needs.trust-module.result == 'success' || needs.trust-module.result == 'skipped') && (github.event_name == 'push' || inputs.platforms == 'all' || inputs.platforms == 'windows') }}
+    env:
+      OPENPLC_RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -89,12 +95,6 @@ jobs:
 
       - name: Download binaries for x64
         run: npx ts-node scripts/download-binaries.ts --arch x64
-
-      - name: Download trust module
-        uses: actions/download-artifact@v4
-        with:
-          name: trust-module
-          path: release/package-trust
 
       - name: Get version and build date
         id: version
@@ -118,11 +118,25 @@ jobs:
           npm version ${{ steps.version.outputs.version }} --no-git-tag-version --allow-same-version
           cd release/app && npm version ${{ steps.version.outputs.version }} --no-git-tag-version --allow-same-version
 
+      - name: Download the trust module
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/download-artifact@v4
+        with:
+          name: trust-module
+          path: release/package-trust
+
       - name: Build and package
         env:
           BUILD_DATE: ${{ steps.version.outputs.build_date }}
-          OPENPLC_RELEASE_BUILD: '1'
         run: npm run package
+
+      - name: Read the fuses of the built executable
+        shell: bash
+        run: node scripts/release/read-fuses.mjs "release/build/win-unpacked/OpenPLC Editor.exe"
+
+      - name: Scan the unpacked output for trust-anchor literals
+        shell: bash
+        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts release/build/win-unpacked
 
       - name: Upload Windows x64 installer
         uses: actions/upload-artifact@v4
@@ -137,13 +151,20 @@ jobs:
   # =============================================================================
   create-release:
     needs: [build-windows-x64]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Get version
         id: version
