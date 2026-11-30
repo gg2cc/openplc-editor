@@ -19,11 +19,11 @@ jobs:
   # Windows Build - x64
   # =============================================================================
   build-windows-x64:
-    # Pinned alongside build-windows-arm64 (see the comment block on
-    # that job for the full story).  The Win-x64 build succeeded on
+    # Pinned alongside the supported Windows toolchain for the
+    # x64 build.  The Win-x64 build succeeded on
     # `windows-latest = windows-2025-vs2026` for v4.2.2, but the
     # underlying VS 2026 maxBuffer issue could trip x64 too on a
-    # future runner rotation.  Pinning both today is cheaper than
+    # future runner rotation.  Pinning this runner today is cheaper than
     # debugging the same class of failure again in a few months.
     runs-on: windows-2022
     steps:
@@ -80,103 +80,6 @@ jobs:
         with:
           name: windows-x64-exe
           path: release/build/*.exe
-          retention-days: 30
-          if-no-files-found: error
-
-  # =============================================================================
-  # Windows Build - ARM64
-  # =============================================================================
-  build-windows-arm64:
-    # Pin to windows-2022 (the only label that still gets VS 2022):
-    # `windows-latest` rotated to the VS 2026 variant on Jun 8 and
-    # broke this job. v4.2.1 (Jun 7) ran on `Image: windows-2025`
-    # which AT THE TIME used the `win25` runner-images branch with
-    # VS 2022.  GitHub has since re-bound the `windows-2025` label
-    # to the `win25-vs2026` branch (VS 2026) — verified by an
-    # explicit `runs-on: windows-2025` resolving to `Image:
-    # windows-2025-vs2026` and failing identically.  So `windows-
-    # 2025` is no longer a working label for our purposes;
-    # `windows-2022` (Windows Server 2022 + VS 2022) is the only
-    # remaining GitHub-hosted image that ships VS 2022.
-    #
-    # The failure mode: VS 2026's `vswhere`/PowerShell enumeration
-    # emits enough metadata that node-gyp's child_process stdout
-    # read overflows with `RangeError
-    # [ERR_CHILD_PROCESS_STDIO_MAXBUFFER]` — node-gyp then reports
-    # "Could not find any Visual Studio installation to use" and
-    # the ARM64 cross-compile of `@serialport/bindings-cpp` fails.
-    # When node-gyp / electron-builder ship a fix we can revert to
-    # `windows-latest`.
-    runs-on: windows-2022
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-
-      - name: Cache tool binaries
-        uses: actions/cache@v4
-        with:
-          path: resources/bin
-          key: binaries-Windows-arm64-${{ hashFiles('binary-versions.json') }}
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Download binaries for ARM64
-        run: npx ts-node scripts/download-binaries.ts --arch arm64
-
-      - name: Get version and build date
-        id: version
-        shell: bash
-        run: |
-          if [ -n "${{ github.event.inputs.version }}" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            VERSION="${{ github.ref_name }}"
-            VERSION="${VERSION#v}"
-          else
-            VERSION=$(node -p "require('./package.json').version")
-          fi
-          BUILD_DATE=$(date +%Y-%m-%d)
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "build_date=$BUILD_DATE" >> $GITHUB_OUTPUT
-          echo "Building version: $VERSION (Build date: $BUILD_DATE)"
-
-      - name: Update package.json version
-        run: |
-          npm version ${{ steps.version.outputs.version }} --no-git-tag-version --allow-same-version
-          cd release/app && npm version ${{ steps.version.outputs.version }} --no-git-tag-version --allow-same-version
-
-      - name: Build application
-        env:
-          BUILD_DATE: ${{ steps.version.outputs.build_date }}
-        run: npm run build
-
-      - name: Package for ARM64
-        run: npx electron-builder --win --arm64 --publish never
-        env:
-          CI: 'true'
-
-      - name: Rename artifact for ARM64
-        shell: pwsh
-        run: |
-          $exeFile = Get-ChildItem -Path "release/build" -Filter "*.exe" | Select-Object -First 1
-          if ($exeFile) {
-            $newName = $exeFile.Name -replace '\.exe$', '-ARM64.exe'
-            Rename-Item -Path $exeFile.FullName -NewName $newName
-            Write-Host "Renamed to: $newName"
-          }
-
-      - name: Upload Windows ARM64 installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-arm64-exe
-          path: release/build/*-ARM64.exe
           retention-days: 30
           if-no-files-found: error
 
