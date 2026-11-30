@@ -111,6 +111,7 @@ export interface PoolVppIoInput {
 export interface PoolRemoteDeviceInput {
   deviceName?: string
   name?: string
+  protocol?: 'modbus-tcp' | 'ethernet-ip' | 'ethercat' | 'profinet' | 'can' | 'canopen' | 'serial'
   modbusTcpConfig?: {
     ioGroups?: Array<{
       id?: string
@@ -121,6 +122,46 @@ export interface PoolRemoteDeviceInput {
         alias?: string
       }>
     }>
+  }
+  canConfig?: {
+    portStatusPlcAddress?: string
+    dataStatusPlcAddress?: string
+    rxFrames?: Array<{
+      canId: string
+      mappings?: Array<{ plcAddress: string }>
+    }>
+    txFrames?: Array<{
+      canId: string
+      enablePlcAddress?: string
+      mappings?: Array<{ plcAddress: string }>
+    }>
+  }
+  canopenConfig?: {
+    buses?: Array<{
+      name: string
+      enabled?: boolean
+      busStatusPlcAddress?: string
+      masterStatusPlcAddress?: string
+      slaves?: Array<{
+        name: string
+        enabled?: boolean
+        statusPlcAddress?: string
+        tpdo?: Array<{ mapping?: Array<{ plcAddress?: string; binding?: { iecAddress?: string } }> }>
+        rpdo?: Array<{ mapping?: Array<{ plcAddress?: string; binding?: { iecAddress?: string } }> }>
+      }>
+    }>
+  }
+  serialConfig?: {
+    rxAddress: string
+    rxCapacity: number
+    rxLengthAddress: string
+    rxSequenceAddress: string
+    txAddress: string
+    txCapacity: number
+    txLengthAddress: string
+    txTriggerAddress: string
+    txSequenceAddress: string
+    statusAddress: string
   }
   ethercatConfig?: {
     devices?: Array<{

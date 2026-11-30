@@ -227,6 +227,66 @@ describe('computeIoImage — sizing from producers', () => {
     expect(image.sizes).toEqual({})
   })
 
+  it('backs CAN, CANopen and Serial remote-device addresses', () => {
+    const project = makeProject({
+      globals: [
+        variable('canStatus', '%IB1000'),
+        variable('canopenPosition', '%IW1001'),
+        variable('serialRx', '%IB200'),
+        variable('serialTx', '%QB200'),
+      ],
+      remoteDevices: [
+        {
+          name: 'can0',
+          protocol: 'can',
+          canConfig: { portStatusPlcAddress: '%IB1000' },
+        },
+        {
+          name: 'canopen0',
+          protocol: 'canopen',
+          canopenConfig: {
+            buses: [{
+              name: 'can0',
+              interface: 'can0',
+              bitrate: 500000,
+              slaves: [{
+                name: 'drive',
+                nodeId: 1,
+                rpdo: [{ index: 0x2000, mapping: [{ index: 0x2000, dataType: 'i16', plcAddress: '%IW1001' }] }],
+              }],
+            }],
+          },
+        },
+        {
+          name: 'serial0',
+          protocol: 'serial',
+          serialConfig: {
+            serialPort: '/dev/ttyUSB0',
+            baudRate: 115200,
+            dataBits: 8,
+            stopBits: 1,
+            parity: 'N',
+            rxAddress: '%IB200',
+            rxCapacity: 1,
+            rxLengthAddress: '%IW0',
+            rxSequenceAddress: '%IW1',
+            txAddress: '%QB200',
+            txCapacity: 1,
+            txLengthAddress: '%QW0',
+            txTriggerAddress: '%QX0.0',
+            txSequenceAddress: '%IW2',
+            statusAddress: '%IB64',
+            idleGapMs: 20,
+            txTimeoutMs: 100,
+          },
+        },
+      ],
+    })
+
+    const image = compute(project)
+    expect(image.unbacked).toEqual([])
+  })
+
   it('counts EtherCAT channels', () => {
     const image = compute(
       makeProject({

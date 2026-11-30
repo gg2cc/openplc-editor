@@ -19,7 +19,7 @@
 
 import type { AddressProducerCapabilities } from '../../target-capabilities/types'
 import type { PoolInputs } from '../address-pool'
-import { parseAddress } from './address-space'
+import { formatAddress, parseAddress } from './address-space'
 import { recalculate } from './registry'
 import type {
   AddressClass,
@@ -55,6 +55,11 @@ export function activeKindsFor(caps: AddressProducerCapabilities): Set<string> {
   if (caps.vppIo) kinds.add('vpp-io')
   if (caps.modbusTcpRemote) kinds.add('modbus-tcp-remote')
   if (caps.ethercat) kinds.add('ethercat')
+  // CAN, CANopen and raw Serial are Runtime v4 native plugins. Their legacy
+  // addresses are fixed and therefore do not depend on a target capability flag.
+  kinds.add('can')
+  kinds.add('canopen')
+  kinds.add('serial')
   return kinds
 }
 
@@ -225,6 +230,131 @@ export function migrateToRegistry(inputs: PoolInputs): IecAddressRegistry {
           id: ethercatConsumerId(deviceName, slaveName),
           kind: 'ethercat',
           label: `${deviceName} / ${slaveName}`,
+          order: order++,
+          channels,
+        })
+      }
+    }
+  }
+
+  // 5. CAN, CANopen and raw Serial — Runtime v4 plugin addresses.
+  for (const device of inputs.remoteDevices ?? []) {
+    const deviceName = device.deviceName || device.name || 'device'
+
+    if (device.protocol === 'can' && device.canConfig) {
+      const canChannels: RegistryChannel[] = []
+      const addCanAddress = (channelId: string, address: string | undefined): void => {
+        const channel = seedChannel(channelId, address, undefined, `can:${deviceName}:${channelId}`, true)
+        if (channel) canChannels.push(channel)
+      }
+
+      addCanAddress('port-status', device.canConfig.portStatusPlcAddress)
+      addCanAddress('data-status', device.canConfig.dataStatusPlcAddress)
+      for (const frame of device.canConfig.rxFrames ?? []) {
+        for (let index = 0; index < (frame.mappings?.length ?? 0); index++) {
+          const mapping = frame.mappings![index]
+          addCanAddress(`rx-mapping:${frame.canId}:${index}`, mapping.plcAddress)
+        }
+      }
+      for (const frame of device.canConfig.txFrames ?? []) {
+        addCanAddress(`frame-enable:${frame.canId}`, frame.enablePlcAddress)
+        for (let index = 0; index < (frame.mappings?.length ?? 0); index++) {
+          const mapping = frame.mappings![index]
+          addCanAddress(`tx-mapping:${frame.canId}:${index}`, mapping.plcAddress)
+        }
+      }
+      if (canChannels.length > 0) {
+        consumers.push({
+          id: `can:${deviceName}`,
+          kind: 'can',
+          label: deviceName,
+          order: order++,
+          channels: canChannels,
+        })
+      }
+    }
+
+    if (device.protocol === 'canopen' && device.canopenConfig) {
+      const buses = device.canopenConfig.buses ?? []
+      for (let busIndex = 0; busIndex < buses.length; busIndex++) {
+        const bus = buses[busIndex]
+        if (bus.enabled === false) continue
+        const channels: RegistryChannel[] = []
+        const addCanopenAddress = (channelId: string, address: string | undefined): void => {
+          const channel = seedChannel(channelId, address, undefined, `canopen:${deviceName}:${busIndex}:${channelId}`, true)
+          if (channel) channels.push(channel)
+        }
+
+        addCanopenAddress('bus-status', bus.busStatusPlcAddress)
+        addCanopenAddress('master-status', bus.masterStatusPlcAddress)
+        for (let slaveIndex = 0; slaveIndex < (bus.slaves?.length ?? 0); slaveIndex++) {
+          const slave = bus.slaves![slaveIndex]
+          if (slave.enabled === false) continue
+          addCanopenAddress(`slave-status:${slaveIndex}`, slave.statusPlcAddress)
+          for (const pdoKind of ['tpdo', 'rpdo'] as const) {
+            const pdos = slave[pdoKind] ?? []
+            for (let pdoIndex = 0; pdoIndex < pdos.length; pdoIndex++) {
+              for (let mappingIndex = 0; mappingIndex < (pdos[pdoIndex].mapping?.length ?? 0); mappingIndex++) {
+                const mapping = pdos[pdoIndex].mapping![mappingIndex]
+                addCanopenAddress(
+                  `${pdoKind}:${pdoIndex}:mapping:${mappingIndex}`,
+                  mapping.plcAddress ?? mapping.binding?.iecAddress,
+                )
+              }
+            }
+          }
+        }
+        if (channels.length > 0) {
+          const busName = bus.name || `bus-${busIndex}`
+          consumers.push({
+            id: `canopen:${deviceName}:${busIndex}`,
+            kind: 'canopen',
+            label: `${deviceName} / ${busName}`,
+            order: order++,
+            channels,
+          })
+        }
+      }
+    }
+
+    if (device.protocol === 'serial' && device.serialConfig) {
+      const serial = device.serialConfig
+      const channels: RegistryChannel[] = []
+      const addSerialRange = (channelId: string, address: string | undefined, capacity: number): void => {
+        if (!address) return
+        const parsed = parseAddress(address)
+        if (!parsed) return
+        for (let index = 0; index < Math.max(1, capacity); index++) {
+          const channelAddress = formatAddress(parsed.cls, parsed.linear + index)
+          const channel = seedChannel(
+            `${channelId}:${index}`,
+            channelAddress,
+            undefined,
+            `serial:${deviceName}:${channelId}:${index}`,
+            true,
+          )
+          if (channel) channels.push(channel)
+        }
+      }
+
+      addSerialRange('rx', serial.rxAddress, serial.rxCapacity)
+      addSerialRange('tx', serial.txAddress, serial.txCapacity)
+      for (const [channelId, address] of [
+        ['rx-length', serial.rxLengthAddress],
+        ['rx-sequence', serial.rxSequenceAddress],
+        ['tx-length', serial.txLengthAddress],
+        ['tx-trigger', serial.txTriggerAddress],
+        ['tx-sequence', serial.txSequenceAddress],
+        ['status', serial.statusAddress],
+      ] as const) {
+        const channel = seedChannel(channelId, address, undefined, `serial:${deviceName}:${channelId}`, true)
+        if (channel) channels.push(channel)
+      }
+      if (channels.length > 0) {
+        consumers.push({
+          id: `serial:${deviceName}`,
+          kind: 'serial',
+          label: deviceName,
           order: order++,
           channels,
         })

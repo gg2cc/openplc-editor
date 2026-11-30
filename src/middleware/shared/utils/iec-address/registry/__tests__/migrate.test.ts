@@ -110,6 +110,71 @@ describe('migrateToRegistry', () => {
     expect(reg.consumers.some((c) => c.id === 'ethercat:device:sl')).toBe(true)
   })
 
+  it('migrates CAN, CANopen and Serial remote-device addresses', () => {
+    const inputs: PoolInputs = {
+      remoteDevices: [
+        {
+          name: 'can0',
+          protocol: 'can',
+          canConfig: {
+            portStatusPlcAddress: '%IB1000',
+            rxFrames: [{ canId: '0x123', mappings: [{ byteOffset: 0, dataType: 'u16', plcAddress: '%IW1001' }] }],
+            txFrames: [{ canId: '0x124', enablePlcAddress: '%QX10.7', mappings: [{ byteOffset: 0, dataType: 'u32', plcAddress: '%QD300' }] }],
+          },
+        },
+        {
+          name: 'canopen0',
+          protocol: 'canopen',
+          canopenConfig: {
+            buses: [{
+              name: 'can0',
+              interface: 'can0',
+              bitrate: 500000,
+              busStatusPlcAddress: '%IB1002',
+              slaves: [{
+                name: 'drive',
+                nodeId: 1,
+                statusPlcAddress: '%IB1003',
+                rpdo: [{ index: 0x2000, mapping: [{ index: 0x2000, subIndex: 0, dataType: 'u16', plcAddress: '%IW1004' }] }],
+              }],
+            }],
+          },
+        },
+        {
+          name: 'serial0',
+          protocol: 'serial',
+          serialConfig: {
+            serialPort: '/dev/ttyUSB0',
+            baudRate: 115200,
+            dataBits: 8,
+            stopBits: 1,
+            parity: 'N',
+            rxAddress: '%IB200',
+            rxCapacity: 3,
+            rxLengthAddress: '%IW0',
+            rxSequenceAddress: '%IW1',
+            txAddress: '%QB200',
+            txCapacity: 2,
+            txLengthAddress: '%QW0',
+            txTriggerAddress: '%QX0.0',
+            txSequenceAddress: '%IW2',
+            statusAddress: '%IB64',
+            idleGapMs: 20,
+            txTimeoutMs: 100,
+          },
+        },
+      ] as unknown as PoolInputs['remoteDevices'],
+    }
+
+    const reg = migrateToRegistry(inputs)
+
+    expect(reg.consumers.map((consumer) => consumer.kind)).toEqual(expect.arrayContaining(['can', 'canopen', 'serial']))
+    expect(reg.assignments[channelKey('can:can0', 'port-status')]).toBe('%IB1000')
+    expect(reg.assignments[channelKey('canopen:canopen0:0', 'slave-status:0')]).toBe('%IB1003')
+    expect(reg.assignments[channelKey('serial:serial0', 'rx:0')]).toBe('%IB200')
+    expect(reg.assignments[channelKey('serial:serial0', 'rx:2')]).toBe('%IB202')
+  })
+
   it('skips unparseable modbus points and ethercat mappings', () => {
     const inputs: PoolInputs = {
       remoteDevices: [
