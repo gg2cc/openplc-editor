@@ -484,6 +484,7 @@ async function runCompilePipelineInner(
     projectData,
     devicePinMapping,
     vendorScreenData,
+    sbc3562LocalIo: isRuntimeV4,
     // NOT `targetCapabilities`: that answers `EMPTY_CAPABILITIES` for an entry
     // that declares nothing, which reads as "no producers at all" and would
     // size every area to zero and then refuse the build.

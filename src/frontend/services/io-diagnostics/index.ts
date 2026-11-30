@@ -181,6 +181,7 @@ export function buildIoDiagnostics(input: IoDiagnosticsInput): IoDiagnostics {
     projectData,
     devicePinMapping: input.devicePinMapping,
     ...(input.vendorScreenData ? { vendorScreenData: input.vendorScreenData } : {}),
+    sbc3562LocalIo: runtime.isRuntimeV4,
     capabilities: producerCapabilities,
     serverCapabilities,
     areas,

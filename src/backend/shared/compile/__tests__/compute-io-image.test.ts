@@ -138,6 +138,24 @@ const compute = (projectData: PLCProjectData, extra: Partial<Parameters<typeof c
   })
 
 describe('computeIoImage — sizing from producers', () => {
+  it('backs the fixed SBC3562 local IO without backing the gaps', () => {
+    const project = makeProject({
+      globals: [
+        variable('input', '%IX1.7'),
+        variable('output', '%QX1.7'),
+        variable('buzzer', '%QX2.0'),
+        variable('led1', '%QX3.0'),
+        variable('led2', '%QX3.1'),
+        variable('gap', '%QX2.1'),
+      ],
+    })
+
+    const image = compute(project, { sbc3562LocalIo: true })
+    expect(image.sizes).toEqual({ '%IX': 16, '%QX': 26 })
+    expect(image.unbacked.map((issue) => issue.location)).toEqual(['%QX2.1'])
+    expect(compute(project).unbacked).toHaveLength(6)
+  })
+
   it('sizes nothing for an empty project', () => {
     // FR21 / BR12: the floor is zero, and zero is expressed by absence.
     expect(compute(makeProject({}))).toEqual({
@@ -285,6 +303,50 @@ describe('computeIoImage — sizing from producers', () => {
 
     const image = compute(project)
     expect(image.unbacked).toEqual([])
+  })
+
+  it('backs PDO mappings from multiple CANopen slaves on the same bus', () => {
+    const project = makeProject({
+      globals: [
+        variable('travelStatus', '%IW0'),
+        variable('travelPosition', '%ID1'),
+        variable('travelTarget', '%QD0'),
+        variable('travelControl', '%QW3'),
+        variable('steeringStatus', '%IW6'),
+        variable('steeringPosition', '%ID4'),
+        variable('steeringTarget', '%QD4'),
+        variable('steeringControl', '%QW11'),
+      ],
+      remoteDevices: [{
+        name: 'steer_wheel',
+        protocol: 'canopen',
+        canopenConfig: {
+          buses: [{
+            name: 'bus0',
+            interface: 'can0',
+            bitrate: 500000,
+            slaves: [
+              {
+                name: 'Travel',
+                nodeId: 1,
+                rpdo: [{ mapping: [{ plcAddress: '%IW0' }, { plcAddress: '%ID1' }] }],
+                tpdo: [{ mapping: [{ plcAddress: '%QD0' }, { plcAddress: '%QW3' }] }],
+              },
+              {
+                name: 'Steering',
+                nodeId: 2,
+                rpdo: [{ mapping: [{ plcAddress: '%IW6' }, { plcAddress: '%ID4' }] }],
+                tpdo: [{ mapping: [{ plcAddress: '%QD4' }, { plcAddress: '%QW11' }] }],
+              },
+            ],
+          }],
+        },
+      }],
+    })
+
+    const image = compute(project)
+    expect(image.unbacked).toEqual([])
+    expect(image.sizes).toEqual({ '%IW': 7, '%ID': 5, '%QD': 5, '%QW': 12 })
   })
 
   it('counts EtherCAT channels', () => {

@@ -52,6 +52,14 @@ npm run test:watch   # Unit tests in watch mode (no coverage)
 npm run test:e2e     # End-to-end tests (Playwright, builds the app first)
 ```
 
+## SBC3562 Local IO
+
+Runtime v4 builds in this fork assume the SBC3562 local IO plugin is enabled on
+the target. Its fixed addresses are `%IX0.0` to `%IX1.7`, `%QX0.0` to
+`%QX1.7`, buzzer `%QX2.0`, and LEDs `%QX3.0` and `%QX3.1`. The editor reserves
+the required I/O image space but does not detect or install the plugin; the
+target must have `huiz_3562_io.so` installed and enabled for the hardware to work.
+
 ## CAN TX frame enable
 
 Each TX Frame has an optional **Enable PLC (BOOL)** address, for example `%QX10.0`.

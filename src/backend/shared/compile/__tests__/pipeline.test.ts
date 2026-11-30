@@ -524,6 +524,28 @@ describe('runCompilePipeline — I/O image gate', () => {
     expect(result.success).toBe(true)
   })
 
+  it('accepts SBC3562 LED addresses on Runtime v4', async () => {
+    const port = makePort()
+    const { emit } = captureEvents()
+
+    for (const address of ['%QX3.0', '%QX3.1']) {
+      const result = await runCompilePipeline(
+        makeArgs({
+          projectData: withPou(address),
+          isSimulator: false,
+          isRuntimeV4: true,
+          boardRuntime: 'openplc-compiler',
+          boardTarget: 'OpenPLC Runtime v4',
+          boardEntry: { compiler: 'openplc-compiler' } as RunCompilePipelineArgs['boardEntry'],
+          compileOnly: true,
+        }),
+        port,
+        emit,
+      )
+      expect(result.success).toBe(true)
+    }
+  })
+
   it('ships the sizes to the device as image.conf', async () => {
     const port = makePort()
     const { events, emit } = captureEvents()
@@ -550,8 +572,8 @@ describe('runCompilePipeline — I/O image gate', () => {
     const bundle = jest.mocked(materialize).mock.calls[0][0].bundle
     // %MW7 is one word past index 7, so the table needs eight.
     expect(bundle['image.conf']).toContain('int_memory=8')
-    // Unconditional, so every area appears — zero included.
-    expect(bundle['image.conf']).toContain('bool_output=0')
+    expect(bundle['image.conf']).toContain('bool_input=16 bits')
+    expect(bundle['image.conf']).toContain('bool_output=26 bits')
     expect(events.some((e) => e.message.includes('Generated image.conf'))).toBe(true)
   })
 
@@ -1861,6 +1883,9 @@ describe('runCompilePipeline — side effects', () => {
         s7Comm: '',
         opcUa: null,
         ethercat: '',
+        can: null,
+        canopen: null,
+        serial: null,
         ethercatBusconfig: null,
         ethercatIomapping: null,
       }

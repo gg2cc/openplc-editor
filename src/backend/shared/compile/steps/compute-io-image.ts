@@ -205,6 +205,7 @@ export interface ComputeIoImageInput {
   /** `DeviceConfiguration.vendorScreenData`, whose `io-mapping` entries are
    *  the VPP backplane's channels. */
   vendorScreenData?: Record<string, unknown>
+  sbc3562LocalIo?: boolean
   /**
    * Which producers the target keeps active.
    *
@@ -656,6 +657,13 @@ export function computeIoImage(input: ComputeIoImageInput): IoImage {
   const tally: SizeTally = { sizes: {}, origins: {} }
   for (const [prefix, count] of Object.entries(producerClaims(input, backed))) {
     claim(tally, prefix, count, 'producers')
+  }
+  if (input.sbc3562LocalIo) {
+    markBacked(backed, '%IX', 0, 16)
+    markBacked(backed, '%QX', 0, 17)
+    markBacked(backed, '%QX', 24, 2)
+    claim(tally, '%IX', 16, 'producers')
+    claim(tally, '%QX', 26, 'producers')
   }
   serverExposure(input.projectData.servers, input.serverCapabilities, tally, backed)
 

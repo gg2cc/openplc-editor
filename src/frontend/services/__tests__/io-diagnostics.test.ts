@@ -156,6 +156,7 @@ describe('areas', () => {
     const image = computeIoImage({
       projectData: toSizerProjectData(projectData),
       devicePinMapping: [],
+      sbc3562LocalIo: true,
       capabilities: result.target.producerCapabilities,
       serverCapabilities: result.target.serverCapabilities,
       areas: IMAGE_AREAS_RUNTIME_V4,
@@ -195,7 +196,7 @@ describe('servers', () => {
     const result = snapshot({ projectData: makeProject({ servers: [disabled] }) })
 
     expect(result.servers[0]).toMatchObject({ enabled: false, sizes: false })
-    expect(areaFor(result, '%QX')?.size).toBe(0)
+    expect(areaFor(result, '%QX')).toMatchObject({ size: 26, origin: 'producers' })
   })
 
   it('marks the protocols the sizer never dispatches, which nothing says today', () => {
@@ -250,7 +251,7 @@ describe('located declarations', () => {
 
   it('flags a declaration nothing produces', () => {
     const result = snapshot({
-      projectData: makeProject({ pous: [{ name: 'main', variables: [variable('orphan', '%QX0.0')] }] }),
+      projectData: makeProject({ pous: [{ name: 'main', variables: [variable('orphan', '%QX4.0')] }] }),
     })
 
     expect(result.located[0]).toMatchObject({ name: 'orphan', issue: 'unbacked' })
@@ -258,6 +259,17 @@ describe('located declarations', () => {
     // per variable: the report groups by area.
     expect(result.issues.unbacked).toHaveLength(2)
     expect(result.issues.unbacked[0]).toContain('Nothing produces %QX on this target')
+  })
+
+  it('recognizes the SBC3562 LED addresses on Runtime v4', () => {
+    const result = snapshot({
+      projectData: makeProject({
+        pous: [{ name: 'main', variables: [variable('led1', '%QX3.0'), variable('led2', '%QX3.1')] }],
+      }),
+    })
+
+    expect(result.located.map((entry) => entry.issue)).toEqual([null, null])
+    expect(areaFor(result, '%QX')).toMatchObject({ size: 26, origin: 'producers' })
   })
 
   it('flags an area the target does not have', () => {
@@ -344,6 +356,7 @@ describe('artifacts', () => {
     const image = computeIoImage({
       projectData: toSizerProjectData(projectData),
       devicePinMapping: [],
+      sbc3562LocalIo: true,
       capabilities: result.target.producerCapabilities,
       serverCapabilities: result.target.serverCapabilities,
       areas: IMAGE_AREAS_RUNTIME_V4,
