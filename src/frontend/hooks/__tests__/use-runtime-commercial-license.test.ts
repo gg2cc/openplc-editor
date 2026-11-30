@@ -174,15 +174,12 @@ describe('useRuntimeCommercialLicenseOwner', () => {
     expect(store.getState().runtimeCommercialLicense.hardwareId).toBe(ID)
   })
 
-  it('shows the approved disclaimer once for an unlicensed runtime', async () => {
+  it('keeps an unlicensed runtime status without showing a dialog', async () => {
     setup({ license: 'gpl' })
     const { result } = renderOwner()
     await flush()
     expect(result.current.status).toBe('unlicensed')
-    expect(dialog()?.open).toBe(true)
-    const data = dialog()?.data as DialogData
-    expect(data.message).toBe(COMMERCIAL_LICENSE_DISCLAIMER)
-    expect(data.buttons).toEqual(['Buy licences', 'Dismiss'])
+    expect(dialog()?.open ?? false).toBe(false)
   })
 
   it('keeps a dismissal for the device across reconnects', async () => {
@@ -203,16 +200,15 @@ describe('useRuntimeCommercialLicenseOwner', () => {
     expect(dialog()?.open ?? false).toBe(false)
   })
 
-  it('shows the dialog again on the next connect when it was not dismissed', async () => {
+  it('does not show a dialog on repeated connects', async () => {
     setup({ license: 'gpl' })
     renderOwner()
     await flush()
-    act(() => store.getState().modalActions.closeModal())
     act(() => store.getState().deviceActions.setRuntimeConnectionStatus('disconnected'))
     await flush()
     act(() => store.getState().deviceActions.setRuntimeConnectionStatus('connected'))
     await flush()
-    expect(dialog()?.open).toBe(true)
+    expect(dialog()?.open ?? false).toBe(false)
   })
 
   it('shows nothing for a commercial runtime', async () => {
@@ -272,7 +268,7 @@ describe('useRuntimeCommercialLicenseOwner', () => {
     expect(dialog()?.open ?? false).toBe(false)
   })
 
-  it('waits for the delivery before showing the dialog', async () => {
+  it('waits for the delivery before resolving the status', async () => {
     let finish: (value: unknown) => void = () => undefined
     setup()
     runtimeMock.syncRuntimeLicenses.mockReturnValue(new Promise((resolve) => (finish = resolve)))
@@ -285,7 +281,7 @@ describe('useRuntimeCommercialLicenseOwner', () => {
     await flush()
     expect(result.current.checking).toBe(false)
     expect(result.current.status).toBe('unlicensed')
-    expect(dialog()?.open).toBe(true)
+    expect(dialog()?.open ?? false).toBe(false)
   })
 
   it('never blocks on a failed check, and shows no status for it', async () => {

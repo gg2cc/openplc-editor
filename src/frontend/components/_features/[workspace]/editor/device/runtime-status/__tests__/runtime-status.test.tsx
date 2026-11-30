@@ -374,18 +374,12 @@ describe('runtime commercial license', () => {
 
   const licenseValue = () => screen.getByText('License').nextElementSibling?.textContent
 
-  it('shows GPLv3 and a buy link inside the License field, with no separate notice', async () => {
+  it('hides the License field for an unlicensed runtime', async () => {
     licenseState({ status: 'unlicensed', hardwareId: HW_ID })
     render(<RuntimeStatusEditor />)
-    await waitFor(() => expect(licenseValue()).toBe('GPLv3Buy licences'))
-    expect(screen.queryByText(new RegExp(DISCLAIMER_START))).toBeNull()
-    expect(screen.queryByRole('note')).toBeNull()
-    screen.getByRole('button', { name: 'Buy licences' }).click()
-    await waitFor(() =>
-      expect(openExternalLink).toHaveBeenCalledWith(
-        `https://edge.example.com/buy?hardwareId=${encodeURIComponent(HW_ID)}`,
-      ),
-    )
+    expect(screen.queryByText('License')).toBeNull()
+    expect(screen.queryByText('GPLv3')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Buy licences' })).toBeNull()
   })
 
   it('shows the check that runs on connect', async () => {

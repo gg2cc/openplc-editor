@@ -163,6 +163,12 @@ git tag v4.2.0
 git push origin v4.2.0
 ```
 
+```bash
+cd /home/ld/OpenPLC/openplc-editor
+git tag -f v4.4.0-huiz1130
+git push origin --force v4.4.0-huiz1130
+```
+
 This will automatically:
 1. Build the application for all platforms (macOS, Windows, Linux) and architectures (x64, ARM64)
 2. Sign and notarize the macOS builds

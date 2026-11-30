@@ -108,13 +108,13 @@ beforeEach(() => {
 })
 
 describe('the licence badge on each vPLC row', () => {
-  it('shows Commercial, GPLv3 and MIT as each vPLC reports it, and nothing while unknown', async () => {
+  it('hides Commercial, GPLv3 and MIT badges for every vPLC', async () => {
     render(<OrchestratorsList />)
-    await waitFor(() => expect(rowBadge('mixer')).toBe('Commercial'))
-    await waitFor(() => expect(rowBadge('filler')).toBe('GPLv3'))
-    await waitFor(() => expect(rowBadge('capper')).toBe('MIT'))
+    await waitFor(() => expect(getRuntimeLicenseStatus).toHaveBeenCalledWith('agent-1', 'vplc-gpl'))
+    expect(rowBadge('mixer')).toBeNull()
+    expect(rowBadge('filler')).toBeNull()
+    expect(rowBadge('capper')).toBeNull()
     expect(rowBadge('labeler')).toBeNull()
-    expect(getRuntimeLicenseStatus).toHaveBeenCalledWith('agent-1', 'vplc-gpl')
   })
 
   it('does not ask a vPLC that is not running', async () => {

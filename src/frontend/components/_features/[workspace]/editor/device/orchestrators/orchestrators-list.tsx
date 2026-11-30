@@ -75,28 +75,8 @@ const BackplaneBadge = () => (
   </span>
 )
 
-const LICENSE_BADGE: Record<Exclude<PublicRuntimeLicenseStatus, 'unknown'>, { label: string; className: string }> = {
-  commercial: {
-    label: 'Commercial',
-    className: 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400',
-  },
-  gpl: { label: 'GPLv3', className: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400' },
-  mit: { label: 'MIT', className: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400' },
-}
-
-/** Licence a vPLC holds, read from its public licence endpoint; nothing while unknown. */
-const RowLicenseBadge = ({ status }: { status: PublicRuntimeLicenseStatus | undefined }) => {
-  if (!status || status === 'unknown') return null
-  const { label, className } = LICENSE_BADGE[status]
-  return (
-    <span
-      className={cn('inline-flex items-center rounded px-2 py-0.5 text-xs font-medium', className)}
-      title='Runtime license'
-    >
-      {label}
-    </span>
-  )
-}
+/** This fork hides all Runtime commercial-license badges. */
+const RowLicenseBadge = (_props: { status: PublicRuntimeLicenseStatus | undefined }) => null
 
 /** Same rule for both: absent clears the key, a value writes it. */
 function sameBinding(a: SelectedDevice['vpp'], b: SelectedDevice['vpp']): boolean {

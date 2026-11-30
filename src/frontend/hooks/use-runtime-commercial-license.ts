@@ -21,7 +21,6 @@ import { useDevice, usePackages, useRuntime, useSystem } from '@root/middleware/
 import {
   BAREMETAL_RUNTIME_LICENSE_PRODUCT_ID,
   buildRuntimeLicenseBuyUrl,
-  COMMERCIAL_LICENSE_DISCLAIMER,
   isMitLicensedRuntime,
   resolveTargetCommercialLicense,
   type RuntimeCommercialLicense,
@@ -119,7 +118,6 @@ export function useRuntimeCommercialLicenseOwner(): void {
   const runtime = useRuntime()
   const device = useDevice()
   const packages = usePackages()
-  const { buy } = useRuntimeCommercialLicense()
 
   const runtimeConnected = useOpenPLCStore(
     (state) => state.runtimeConnection.connectionStatus === 'connected' && state.runtimeConnection.jwtToken !== null,
@@ -143,9 +141,6 @@ export function useRuntimeCommercialLicenseOwner(): void {
   const boardLicense = useOpenPLCStore((state) => state.runtimeCommercialLicense.boardLicense)
   const packageId = boardInfo?.vpp?.packageId
   const vppLicense = useOpenPLCStore((state) => state.deviceLicense.report?.outcome ?? null)
-  const runtimeHardwareId = useOpenPLCStore((state) => state.runtimeCommercialLicense.hardwareId)
-  const boardDeviceId = useOpenPLCStore((state) => state.runtimeCommercialLicense.boardDeviceId)
-  const hardwareId = target === 'board' ? boardDeviceId : runtimeHardwareId
   const status = useOpenPLCStore((state) => state.runtimeCommercialLicense.status)
   const awaitingPurchaseUntil = useOpenPLCStore((state) => state.runtimeCommercialLicense.awaitingPurchaseUntil)
 
@@ -263,10 +258,8 @@ export function useRuntimeCommercialLicenseOwner(): void {
         ? `board:${packageId ?? ''}:${mode}`
         : null
 
-  const [delivered, setDelivered] = useState(false)
   useEffect(() => {
     const { deviceActions } = store.getState()
-    setDelivered(false)
     if (deliveryKey === null) {
       deviceActions.setRuntimeHardwareId(null)
       deviceActions.setRuntimeHardwareElements([])
@@ -292,7 +285,6 @@ export function useRuntimeCommercialLicenseOwner(): void {
       })
       .finally(() => {
         if (cancelled) return
-        setDelivered(true)
         store.getState().deviceActions.setRuntimeLicenseChecking(false)
       })
     return () => {
@@ -314,32 +306,6 @@ export function useRuntimeCommercialLicenseOwner(): void {
       store.getState().deviceActions.setRuntimeCommercialLicenseStatus(resolved)
     }
   }, [resolved, store])
-
-  const shownForRef = useRef<string | null>(null)
-  const boardsShownRef = useRef(new Set<string>())
-  useEffect(() => {
-    if (!runtimeConnected) shownForRef.current = null
-  }, [runtimeConnected])
-  useEffect(() => {
-    if (!delivered || status !== 'unlicensed' || !hardwareId) return
-    if (target === 'board' ? boardsShownRef.current.has(hardwareId) : shownForRef.current === hardwareId) return
-    const { runtimeCommercialLicense, modalActions, deviceActions } = store.getState()
-    if (runtimeCommercialLicense.dismissedDisclaimers.includes(hardwareId)) return
-    if (target === 'board') boardsShownRef.current.add(hardwareId)
-    else shownForRef.current = hardwareId
-    modalActions.openModal('debugger-message', {
-      type: 'warning',
-      title: 'No commercial license',
-      message: COMMERCIAL_LICENSE_DISCLAIMER,
-      buttons: ['Buy licences', 'Dismiss'],
-      primaryButtonIndex: 0,
-      dismissButtonIndex: 1,
-      onResponse: (index: number) => {
-        if (index === 0) void buy()
-        else deviceActions.dismissRuntimeLicenseDisclaimer(hardwareId)
-      },
-    })
-  }, [delivered, status, hardwareId, target, buy, store])
 
   useEffect(() => {
     if (awaitingPurchaseUntil === null) return
