@@ -1982,7 +1982,7 @@ class CompilerModule {
       logLevel: 'info',
       message: `Compiling program for project: ${projectPath} and board target: ${boardTarget}`,
     })
-    _mainProcessPort.postMessage({ logLevel: 'warning', message: 'Host Hardware Info:' })
+    _mainProcessPort.postMessage({ logLevel: 'info', message: 'Host Hardware Info:' })
     _mainProcessPort.postMessage({ message: this.getHostHardwareInfo() })
 
     const hasServers = projectData.servers && projectData.servers.length > 0
