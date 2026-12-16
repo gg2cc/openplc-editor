@@ -21,4 +21,4 @@
  * stale tab is detected on every deploy even without a version bump.
  */
 /** OpenPLC application version shown in the About modal of the editor and the web app. */
-export const APP_VERSION = '4.4.1-huiz'
+export const APP_VERSION = '4.4.1-huiz.3'
