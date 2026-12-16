@@ -26,7 +26,7 @@ import {
   evaluateVariablesTextGate,
   variablesTextGateStateFor,
 } from '@root/middleware/shared/utils/build-gate/variables-text-gate'
-import { resolveTargetCapabilities } from '@root/middleware/shared/utils/target-capabilities'
+import { classifyBoardRuntime, resolveTargetCapabilities } from '@root/middleware/shared/utils/target-capabilities'
 
 import { boolFlag, type ParsedArgs, stringFlag } from '../args'
 import { createCliCompileTransport } from '../compile/cli-transport'
@@ -302,7 +302,7 @@ export async function compileProject(
   // scanning can stall the build or make the running program miss deadlines. The
   // GUI asks "Stop PLC and Continue?"; a CLI cannot ask, so it refuses and names
   // the flag — silently stopping someone's running PLC is not a default.
-  if (runtime && host) {
+  if (runtime && host && !classifyBoardRuntime(target, boardInfo.compiler).isRuntimeV4) {
     const gate = await ensurePlcStoppedForBuild({
       runtime,
       host,
@@ -340,7 +340,10 @@ export async function compileProject(
       communicationPort: currentCommunicationPort(store) || undefined,
       vendorScreenData: project.vendorScreenData,
     },
-    createCliCompileTransport(runtime, { hmiTestReadout: request.hmiTestReadout ?? false }),
+    createCliCompileTransport(runtime, {
+      hmiTestReadout: request.hmiTestReadout ?? false,
+      autoApproveDeployment: request.autoApprove,
+    }),
     (event: CompileProgressEvent) => {
       if (event.stage === 'upload') reachedUpload = true
       if (event.level === 'warning' && event.message) warnings.push(event.message)

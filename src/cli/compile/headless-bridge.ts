@@ -27,10 +27,12 @@ import type { RuntimeApiClient } from '@root/backend/editor/runtime/runtime-api-
 export function createProgressChannel(options: {
   onMessage: (message: unknown) => void
   onClose: () => void
+  confirmDeployment?: (mode: 'local' | 'remote') => Promise<boolean>
 }): CompileProgressChannel {
   let closed = false
   return {
     start: () => undefined,
+    requestDeploymentApproval: (mode) => options.confirmDeployment?.(mode) ?? Promise.resolve(false),
     postMessage: (message: unknown) => {
       if (!closed) options.onMessage(message)
     },
@@ -54,6 +56,7 @@ export interface HeadlessCompileBridge {
     filename: string
     contentType: string
     cleanBuild: boolean
+    precompiled?: boolean
     snapshotBuffer?: Buffer
     snapshotMetadata?: string
     onUploadAccepted?: (responseBody: string) => void

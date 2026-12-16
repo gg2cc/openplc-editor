@@ -1887,6 +1887,7 @@ class CompilerModule {
         filename: string
         contentType: string
         cleanBuild: boolean
+        precompiled?: boolean
         snapshotBuffer?: Buffer
         snapshotMetadata?: string
         onUploadAccepted?: (responseBody: string) => void
@@ -2026,10 +2027,13 @@ class CompilerModule {
     // up front so the platform port methods that write to disk (transpile,
     // compile) have somewhere to land.
     try {
+      if (isRuntimeV4 && !cleanBuild) {
+        await fs.rm(sourceTargetFolderPath, { recursive: true, force: true })
+      }
       await this.createBasicDirectories(
         normalizedProjectPath,
         boardTarget,
-        shouldWipeBuildFolder({ cleanBuild: cleanBuild ?? false, isRuntimeV3, isRuntimeV4 }),
+        shouldWipeBuildFolder({ cleanBuild: cleanBuild ?? false, isRuntimeV3, isRuntimeV4: false }),
       )
       _mainProcessPort.postMessage({
         logLevel: 'info',
@@ -2287,6 +2291,8 @@ class CompilerModule {
       {
         normalizedProjectPath,
         hmiSourcesPath: join(this.sourceDirectoryPath, 'hmi'),
+        runtimeV4SourcesPath: join(this.sourceDirectoryPath, 'runtime-v4'),
+        confirmDeployment: (mode) => _mainProcessPort.requestDeploymentApproval?.(mode) ?? Promise.resolve(false),
         compilationPath,
         sourceTargetFolderPath,
         boardTarget,

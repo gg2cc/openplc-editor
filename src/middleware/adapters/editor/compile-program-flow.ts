@@ -88,7 +88,11 @@ export interface CompileProgramTransport {
    * (because it only sees the channel close) may omit it, and the flow falls
    * back to whether anything was logged at error level.
    */
-  runCompileProgram: (compileArgs: CompileProgramIpcArgs, onMessage: (data: Record<string, unknown>) => void) => void
+  runCompileProgram: (
+    compileArgs: CompileProgramIpcArgs,
+    onMessage: (data: Record<string, unknown>) => void,
+    confirmDeployment?: (mode: 'local' | 'remote') => Promise<boolean>,
+  ) => void
   /**
    * A one-line notice when a newer, editor-compatible version of the board's
    * VPP package exists, or `null`.
@@ -274,7 +278,7 @@ export async function compileProgramFlow(
           })
         }
       }
-    })
+    }, args.confirmDeployment)
   })
 }
 

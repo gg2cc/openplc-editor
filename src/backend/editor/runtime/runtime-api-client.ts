@@ -567,6 +567,7 @@ export class RuntimeApiClient {
     filename: string
     contentType: string
     cleanBuild: boolean
+    precompiled?: boolean
     /** Optional source-project archive, sent as its own multipart part and stored on the device. */
     snapshotBuffer?: Buffer
     /** JSON metadata describing `snapshotBuffer`. */
@@ -607,7 +608,11 @@ export class RuntimeApiClient {
 
     const footer = Buffer.from(`\r\n--${boundary}--\r\n`)
     const reqBody = Buffer.concat([asBytes(header), asBytes(opts.fileBuffer), ...snapshotParts, asBytes(footer)])
-    const path = opts.cleanBuild ? '/api/upload-file?clean=1' : '/api/upload-file'
+    const path = opts.precompiled
+      ? '/api/upload-precompiled'
+      : opts.cleanBuild
+        ? '/api/upload-file?clean=1'
+        : '/api/upload-file'
 
     const doRequest = (token: string): Promise<UploadResult> =>
       new Promise((resolve) => {

@@ -17,4 +17,5 @@ export interface CompileProgressChannel {
   start(): void
   postMessage(message: unknown): void
   close(): void
+  requestDeploymentApproval?(mode: 'local' | 'remote'): Promise<boolean>
 }

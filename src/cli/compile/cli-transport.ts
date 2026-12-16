@@ -23,7 +23,7 @@ import { createHeadlessCompileBridge, createProgressChannel } from './headless-b
  */
 export function createCliCompileTransport(
   runtime: RuntimeApiClient | null,
-  options: { hmiTestReadout?: boolean } = {},
+  options: { hmiTestReadout?: boolean; autoApproveDeployment?: boolean } = {},
 ): CompileProgramTransport {
   return {
     getAvailableBoards: () => new HardwareModule().getAvailableBoards(),
@@ -37,6 +37,7 @@ export function createCliCompileTransport(
       // the `closePort` message the flow already watches for, so the channel's
       // own close is forwarded as one.
       const channel = createProgressChannel({
+        confirmDeployment: () => Promise.resolve(options.autoApproveDeployment ?? false),
         onMessage: (message: unknown) => {
           if (typeof message === 'object' && message !== null) onMessage({ ...message })
         },

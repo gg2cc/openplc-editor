@@ -119,6 +119,8 @@ type CompilerPortMessage = {
   success?: boolean
   /** Final structured outcome of a library build; set only on `compileLibrary`'s close-port message. */
   libraryBuildResult?: import('@root/middleware/shared/ports/types').CompileLibraryResult
+  requestDeploymentApproval?: boolean
+  deploymentMode?: 'local' | 'remote'
 }
 
 const rendererProcessBridge = {
@@ -456,10 +458,26 @@ const rendererProcessBridge = {
   winHandleUpdateTheme: (theme?: 'light' | 'dark' | 'nineties') => ipcRenderer.send('system:update-theme', theme),
   winGetTheme: (): Promise<'light' | 'dark' | 'nineties' | null> => ipcRenderer.invoke('system:get-theme'),
 
-  runCompileProgram: (compileProgramArgs: CompileProgramIpcArgs, callback: (args: CompilerPortMessage) => void) => {
+  runCompileProgram: (
+    compileProgramArgs: CompileProgramIpcArgs,
+    callback: (args: CompilerPortMessage) => void,
+    confirmDeployment?: (mode: 'local' | 'remote') => Promise<boolean>,
+  ) => {
     const { port1: rendererProcessPort, port2: mainProcessPort } = new MessageChannel()
     ipcRenderer.postMessage('compiler:run-compile-program', compileProgramArgs, [mainProcessPort])
-    rendererProcessPort.onmessage = (event) => callback(event.data as CompilerPortMessage)
+    rendererProcessPort.onmessage = (event) => {
+      const message = event.data as CompilerPortMessage
+      if (message.requestDeploymentApproval) {
+        void Promise.resolve()
+          .then(() => confirmDeployment?.(message.deploymentMode === 'remote' ? 'remote' : 'local') ?? false)
+          .then(
+            (approved) => rendererProcessPort.postMessage({ deploymentApproved: approved === true }),
+            () => rendererProcessPort.postMessage({ deploymentApproved: false }),
+          )
+        return
+      }
+      callback(message)
+    }
     rendererProcessPort.addEventListener('close', () =>
       callback({
         closePort: true,

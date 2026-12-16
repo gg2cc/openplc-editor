@@ -188,7 +188,10 @@ export function createEditorCompilerAdapter(deps: EditorCompilerAdapterDeps = {}
         {
           getAvailableBoards: () => window.bridge.getAvailableBoards(),
           loadBuildLibraries: async (listedNames) => (await window.bridge.loadBuildLibraries(listedNames)).archives,
-          runCompileProgram: (compileArgs, onMessage) => window.bridge.runCompileProgram(compileArgs, onMessage),
+          runCompileProgram: (compileArgs, onMessage, confirmDeployment) =>
+            confirmDeployment
+              ? window.bridge.runCompileProgram(compileArgs, onMessage, confirmDeployment)
+              : window.bridge.runCompileProgram(compileArgs, onMessage),
           findPackageUpdateNotice: deps.findPackageUpdateNotice,
         },
         onProgress,

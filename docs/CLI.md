@@ -157,7 +157,7 @@ A build step then looks like any other:
 
 ```sh
 openplc-cli compile ./my-project --target "OpenPLC Runtime v4"   # exit 0, or 4 on a compile error
-openplc-cli upload  ./my-project --host "$PLC_HOST" --yes        # --yes stops a RUNNING PLC first
+openplc-cli upload  ./my-project --host "$PLC_HOST" --yes        # --yes approves deployment after compilation
 ```
 
 Reading the result:
@@ -464,7 +464,30 @@ runtime's forces without the session knowing, so that list can be stale.
 
 ## Building on a running PLC
 
-Targets that build on the device refuse while its PLC is RUNNING, exactly as the
-editor warns — on-device compilation can stall the build or make the running
-program miss scan deadlines. `--yes` / `-y` approves stopping it first, the way
-`apt install -y` does. Nothing stops a running PLC without being asked.
+Runtime v4 builds on Windows using the AArch64 GNU toolchain under
+`<Editor installation directory>\arm-gnu-toolchain\bin\`. Put the full Windows-hosted
+toolchain beside the Editor executable; both `aarch64-none-linux-gnu-g++.exe`
+and `aarch64-none-linux-gnu-gcc.exe` must be in `bin`. The installed CLI uses
+the same directory, not the CLI shim's directory. An Ubuntu-hosted toolchain
+cannot run on Windows. In development mode the directory is relative to the
+Electron executable instead. The target must be AArch64 Linux with compatible
+glibc and libstdc++ versions. No separate sysroot is required for projects that
+use only the libraries bundled with the toolchain.
+
+Local compilation leaves the PLC running. GUI deployment asks for confirmation
+after the local build; CLI upload requires `--yes` / `-y` to approve deployment.
+The runtime validates the upload and stops the PLC before installation. Failed
+local builds, incompatible runtimes and declined confirmations do not stop it.
+A normal build reuses unchanged compilation units; `--clean` discards the cache.
+
+If either compiler executable is missing, the Editor warns and generates only
+source files. On upload, after confirmation, it stops the PLC and uses the
+legacy on-device compilation endpoint. Compile-only builds in this mode have
+not compiled a target binary. Other toolchain or compilation failures do not
+trigger fallback. The remote runtime needs its usual build dependencies.
+
+For local builds, the Editor and Runtime must include the matching
+precompiled-upload protocol and Runtime source ABI. Update them together.
+VPP driver projects are not supported by the local compiler and fail explicitly;
+the remote fallback uses the legacy VPP build. Runtime v3 and other targets
+retain their existing deployment behavior.

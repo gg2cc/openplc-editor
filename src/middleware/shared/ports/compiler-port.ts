@@ -39,6 +39,8 @@ export interface CompileProgramArgs {
   isSimulator?: boolean
   runtimeIpAddress?: string | null
   runtimeJwtToken?: string | null
+  /** Called before a Runtime v4 deployment stops the device. */
+  confirmDeployment?: (mode: 'local' | 'remote') => Promise<boolean>
   /** User-authored configuration-screen data
    *  (`DeviceConfiguration.vendorScreenData`).  Threaded through the
    *  port so the shared `runCompilePipeline` can emit `vpp_config.h`

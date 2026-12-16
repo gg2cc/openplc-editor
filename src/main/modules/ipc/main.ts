@@ -2173,7 +2173,35 @@ class MainProcessBridge implements MainIpcModule {
       })
       await this.startupDependencies.whenDone()
     }
-    await this.compilerModule.compileProgram(args, port, this)
+    await this.compilerModule.compileProgram(
+      args,
+      {
+        start: () => port.start(),
+        postMessage: (message) => port.postMessage(message),
+        close: () => port.close(),
+        requestDeploymentApproval: (mode) =>
+          new Promise<boolean>((resolve) => {
+            const finish = (approved: boolean) => {
+              clearTimeout(timer)
+              port.removeListener('message', onMessage)
+              port.removeListener('close', onClose)
+              resolve(approved)
+            }
+            const onMessage = (event: Electron.MessageEvent) => {
+              const value: unknown = event.data
+              if (typeof value === 'object' && value !== null && 'deploymentApproved' in value) {
+                finish(value.deploymentApproved === true)
+              }
+            }
+            const onClose = () => finish(false)
+            const timer = setTimeout(() => finish(false), 300_000)
+            port.on('message', onMessage)
+            port.once('close', onClose)
+            port.postMessage({ requestDeploymentApproval: true, deploymentMode: mode })
+          }),
+      },
+      this,
+    )
   }
 
   handleRunDebugCompilation = (event: IpcMainEvent, args: Array<string | PLCProjectData>) => {

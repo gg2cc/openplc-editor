@@ -13,7 +13,7 @@ import { evaluateVppBackplaneGate, vppGateStateFor } from '@root/middleware/shar
 import { composeLibraryDebugHarness } from '@root/middleware/shared/utils/library-debug/compose-library-debug-harness'
 import { demoModeConsoleLines } from '@root/middleware/shared/utils/licensing'
 import { engineeringActionRefusal } from '@root/middleware/shared/utils/runtime-users/roles'
-import { resolveTargetCapabilities } from '@root/middleware/shared/utils/target-capabilities'
+import { classifyBoardRuntime, resolveTargetCapabilities } from '@root/middleware/shared/utils/target-capabilities'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { resolveDeviceLinkCandidates } from '../../../../backend/shared/hardware/debug-spec'
@@ -281,7 +281,11 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
           connected: connStatus === 'connected',
           running: runStatus === 'RUNNING',
         })
-        if (gate.kind === 'must-stop') {
+        const localRuntimeV4 = classifyBoardRuntime(
+          state.deviceDefinitions.configuration.deviceBoard,
+          boardInfo?.compiler,
+        ).isRuntimeV4
+        if (gate.kind === 'must-stop' && !localRuntimeV4) {
           const response = await showDeviceDialog(
             store,
             'warning',
@@ -400,6 +404,23 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
             isSimulator: isSimulatorBoard,
             runtimeIpAddress: deviceDefinitions.configuration.runtimeIpAddress || null,
             runtimeJwtToken: store.getState().runtimeConnection.jwtToken || null,
+            confirmDeployment: async (mode) => {
+              if (aiChangesUnreviewed(store)) {
+                addLog({ level: 'error', message: AI_PENDING_CHANGES_REFUSAL })
+                return false
+              }
+              const response = await showDeviceDialog(
+                store,
+                'warning',
+                'Deploy program',
+                mode === 'remote'
+                  ? 'Local toolchain not found. The PLC will stop before the program is compiled on the runtime. Continue?'
+                  : 'Local compilation succeeded. Deploying will stop the PLC before installing the new program.',
+                ['Cancel', 'Stop PLC and Deploy'],
+                { primaryButtonIndex: 1, dismissButtonIndex: 0 },
+              )
+              return response === 1 && !aiChangesUnreviewed(store)
+            },
             communicationPort: deviceDefinitions.configuration.communicationPort || undefined,
             vendorScreenData: deviceDefinitions.configuration.vendorScreenData,
           },

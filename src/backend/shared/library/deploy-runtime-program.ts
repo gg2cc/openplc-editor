@@ -68,6 +68,8 @@ export interface DeployRuntimeProgramOptions {
    *  start outcome.  Each call is one entry; the caller picks the
    *  surface (console, toast, IPC log channel, …). */
   onLog(level: DeployRuntimeProgramLogLevel, message: string): void
+  /** The upload installs a locally built binary instead of starting a remote compile. */
+  precompiled?: boolean
   /** Forwarded to `pollRuntimeCompilation`. */
   pollTimeoutMs?: number
   pollIntervalMs?: number
@@ -103,7 +105,7 @@ export async function deployRuntimeProgram(opts: DeployRuntimeProgramOptions): P
   //    started: COMPILING" before entering the loop; the poller's
   //    own log fan-out covers the per-line output once compile.sh
   //    starts emitting.
-  opts.onLog('info', 'Runtime compilation started: COMPILING')
+  opts.onLog('info', opts.precompiled ? 'Checking runtime installation status.' : 'Runtime compilation started: COMPILING')
   const pollOutcome = await pollRuntimeCompilation({
     fetchStatus: opts.fetchCompilationStatus,
     onLog: opts.onLog,

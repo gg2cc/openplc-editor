@@ -67,6 +67,13 @@ import { type Dirent, promises as fs } from 'fs'
 import { dirname, join } from 'path'
 
 import type { CompilerModule } from './compiler-module'
+import {
+  compileRuntimeV4Hmi,
+  compileRuntimeV4Program,
+  hasRuntimeV4Toolchain,
+  runtimeSourceAbi,
+  runtimeV4CompilerPaths,
+} from './runtime-v4-local-compiler'
 
 /** Every file under `root` as a POSIX path relative to it, skipping arduino-cli's export folder. */
 async function listBuildFolder(root: string, relDir = ''): Promise<string[]> {
@@ -139,6 +146,9 @@ export interface EditorCompilerPlatformPortContext {
   normalizedProjectPath: string
   /** The bundled HMI sources folder (`resources/sources/hmi`). */
   hmiSourcesPath: string
+  /** Runtime sources bundled with the editor for AArch64 cross-compilation. */
+  runtimeV4SourcesPath: string
+  confirmDeployment: (mode: 'local' | 'remote') => Promise<boolean>
   /** `<projectPath>/build/<boardTarget>/`. */
   compilationPath: string
   /** `<compilationPath>/src/`. */
@@ -174,6 +184,7 @@ export interface EditorCompilerPlatformPortContext {
       filename: string
       contentType: string
       cleanBuild: boolean
+      precompiled?: boolean
       snapshotBuffer?: Buffer
       snapshotMetadata?: string
       onUploadAccepted?: (responseBody: string) => void
@@ -225,6 +236,34 @@ export interface EditorCompilerPlatformPortContext {
   startIntervalMs: number
 }
 
+async function stopRuntimeForRemoteBuild(context: EditorCompilerPlatformPortContext, ip: string): Promise<void> {
+  const deadline = Date.now() + context.startTimeoutMs
+  let stopRequested = false
+  const parseStatus = (body: string): string => {
+    const value: unknown = JSON.parse(body)
+    if (typeof value !== 'object' || value === null || !('status' in value) || typeof value.status !== 'string') {
+      throw new Error('Invalid runtime status response')
+    }
+    return value.status.trim().toUpperCase()
+  }
+  while (Date.now() < deadline) {
+    const status = await context.mainProcessBridge.makeRuntimeApiRequest(ip, '/api/status', parseStatus)
+    if (!status.success) throw new Error(`Could not check PLC status before remote compilation: ${status.error}`)
+    const state = status.data?.replace(/^STATUS:\s*/, '')
+    if (state && ['STOPPED', 'EMPTY', 'INIT', 'ERROR'].includes(state)) return
+    if (state === 'RUNNING' && !stopRequested) {
+      const stop = await context.mainProcessBridge.makeRuntimeApiRequest(ip, '/api/stop-plc', parseStatus)
+      if (!stop.success) throw new Error(`Could not stop PLC before remote compilation: ${stop.error}`)
+      if (stop.data?.includes('STOP:OK')) stopRequested = true
+      else if (!stop.data?.includes('BUSY')) throw new Error(`PLC refused to stop: ${stop.data || 'unknown response'}`)
+    } else if (state !== 'RUNNING' && state !== 'TRANSITIONING') {
+      throw new Error(`Cannot confirm PLC is stopped: ${state || 'unknown status'}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, context.startIntervalMs))
+  }
+  throw new Error('Timed out waiting for the PLC to stop before remote compilation')
+}
+
 /**
  * Build the editor's `CompilerPlatformPort` from existing handlers.
  *
@@ -238,6 +277,7 @@ export function createEditorCompilerPlatformPort(
   handlers: EditorCompilerHandlers,
   context: EditorCompilerPlatformPortContext,
 ): CompilerPlatformPort {
+  let runtimeV4BuildMode: 'local' | 'remote' | undefined = 'local'
   /**
    * Transpile: project the schema-shape payload via `fromSchemaShape`
    * and run the in-process JSON transpiler. Folds failures into the result.
@@ -391,6 +431,25 @@ export function createEditorCompilerPlatformPort(
     async uploadRuntimeV4(args: UploadRuntimeV4Args, log: PlatformLog): Promise<UploadResult> {
       const deviceContext = assertEditorHttpsContext(args.context)
       try {
+        const mode = runtimeV4BuildMode
+        if (!mode) throw new Error('Runtime v4 build did not complete')
+        if (mode === 'local') {
+          const capabilities = await context.mainProcessBridge.makeRuntimeApiRequest<unknown>(
+            deviceContext.ip,
+            '/api/capabilities',
+            (data) => JSON.parse(data) as unknown,
+          )
+          const abi = await runtimeSourceAbi(context.runtimeV4SourcesPath)
+          if (
+            !capabilities.success ||
+            typeof capabilities.data !== 'object' ||
+            capabilities.data === null ||
+            !('precompiledRuntimeAbi' in capabilities.data) ||
+            capabilities.data.precompiledRuntimeAbi !== abi
+          ) {
+            throw new Error('Runtime does not support this editor’s precompiled program ABI; update the runtime')
+          }
+        }
         // The bundle is already on disk: the pipeline calls
         // `materializeRuntimeV4Bundle` for every v4 compile, upload or not. This
         // used to write it here, which is precisely why a compile-only build
@@ -428,6 +487,15 @@ export function createEditorCompilerPlatformPort(
           }
         }
 
+        if (!(await context.confirmDeployment(mode))) {
+          log('Deployment was not approved; the PLC was not stopped. CLI users can pass --yes.', 'error')
+          return { ok: false }
+        }
+
+        if (mode === 'remote') {
+          await stopRuntimeForRemoteBuild(context, deviceContext.ip)
+        }
+
         const deployOutcome = await deployRuntimeProgram({
           uploadProgram: () =>
             context.mainProcessBridge.makeRuntimeApiUpload({
@@ -436,6 +504,7 @@ export function createEditorCompilerPlatformPort(
               contentType: 'application/zip',
               fileBuffer,
               cleanBuild: context.cleanBuild,
+              precompiled: mode === 'local',
               snapshotBuffer: snapshot?.archive,
               snapshotMetadata: snapshot?.metadata,
               onUploadAccepted: (responseBody) => {
@@ -447,7 +516,10 @@ export function createEditorCompilerPlatformPort(
                 if (warning) log(describeSnapshotUploadWarning(warning), 'warning')
                 try {
                   const response = JSON.parse(responseBody) as { CompilationStatus?: string }
-                  log(`Runtime compilation started: ${response.CompilationStatus || 'COMPILING'}`, 'info')
+                  log(
+                    `Runtime ${mode === 'local' ? 'installation' : 'compilation'} status: ${response.CompilationStatus || 'unknown'}`,
+                    'info',
+                  )
                 } catch {
                   log('Could not parse runtime response', 'warning')
                 }
@@ -478,6 +550,7 @@ export function createEditorCompilerPlatformPort(
           },
           onLog: (level, message) =>
             log(message, level === 'error' ? 'error' : level === 'warning' ? 'warning' : 'info'),
+          precompiled: mode === 'local',
           pollTimeoutMs: context.pollTimeoutMs,
           pollIntervalMs: context.pollIntervalMs,
           startTimeoutMs: context.startTimeoutMs,
@@ -678,6 +751,7 @@ export function createEditorCompilerPlatformPort(
       args: MaterializeRuntimeV4BundleArgs,
       log: PlatformLog,
     ): Promise<MaterializeRuntimeV4BundleResult> {
+      runtimeV4BuildMode = undefined
       try {
         const entries = Object.entries(args.bundle)
         await Promise.all(
@@ -694,6 +768,36 @@ export function createEditorCompilerPlatformPort(
             }
           }),
         )
+        const binaryDir = join(context.sourceTargetFolderPath, 'local-build')
+        await fs.rm(binaryDir, { recursive: true, force: true })
+        const compilers = runtimeV4CompilerPaths()
+        if (!(await hasRuntimeV4Toolchain(compilers))) {
+          log(
+            `Local AArch64 toolchain not found at ${dirname(compilers.cxx)}; only source files were generated. Deployment will stop the PLC and compile on the runtime.`,
+            'warning',
+          )
+          runtimeV4BuildMode = 'remote'
+          return { written: entries.length }
+        }
+        const sourceNames = await fs.readdir(context.sourceTargetFolderPath)
+        if (sourceNames.includes('vpp_plugins.conf') || sourceNames.includes('vpp_plugin')) {
+          throw new Error('Locally compiled VPP drivers are not supported')
+        }
+        log('Compiling Runtime v4 program locally...', 'info')
+        const options = {
+          sourceDir: context.sourceTargetFolderPath,
+          runtimeRoot: context.runtimeV4SourcesPath,
+          outputDir: join(context.compilationPath, 'local-objects'),
+          compilers,
+          log: (message: string) => log(message, 'info'),
+        }
+        const program = await compileRuntimeV4Program(options)
+        const hmi = await compileRuntimeV4Hmi(options)
+        await fs.mkdir(binaryDir, { recursive: true })
+        await fs.copyFile(program, join(binaryDir, 'program.so'))
+        if (hmi) await fs.copyFile(hmi, join(binaryDir, 'hmi.so'))
+        await fs.writeFile(join(binaryDir, 'runtime-abi.sha256'), await runtimeSourceAbi(context.runtimeV4SourcesPath))
+        runtimeV4BuildMode = 'local'
         return { written: entries.length }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
