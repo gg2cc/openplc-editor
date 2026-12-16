@@ -3,7 +3,7 @@
     "compiler": "simulator",
     "source": "simulator.cpp",
     "preview": "simulator.png",
-    "previewDark": "simulator-dark.png",
+    "previewDark": "simulator.png",
     "specs": {
       "Runtime": "WebAssembly-based runtime",
       "Python blocks": "Supported (numpy included)",
@@ -44,8 +44,8 @@
   },
   "OpenPLC Runtime v3": {
     "compiler": "openplc-compiler",
-    "preview": "runtime-v3.png",
-    "previewDark": "runtime-v3-dark.png",
+    "preview": "generic.png",
+    "previewDark": "generic.png",
     "cxx_flags": [
       "-std=gnu++17"
     ],
@@ -89,8 +89,8 @@
   },
   "OpenPLC Runtime v4": {
     "compiler": "openplc-compiler",
-    "preview": "runtime-v4.png",
-    "previewDark": "runtime-v4-dark.png",
+    "preview": "generic.png",
+    "previewDark": "generic.png",
     "cxx_flags": [
       "-std=gnu++17"
     ],
