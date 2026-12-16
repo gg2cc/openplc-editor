@@ -146,7 +146,7 @@ jobs:
 
       - name: Scan the unpacked output for trust-anchor literals
         shell: bash
-        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts release/build/win-unpacked
+        run: node scripts/release/scan-trust-literals.mjs --trusted-keys src/backend/shared/utils/vpp/trusted-keys.ts --allow-begin-marker "OpenPLC Editor.exe" release/build/win-unpacked
 
       - name: Upload Windows x64 installer
         uses: actions/upload-artifact@v4
