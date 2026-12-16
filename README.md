@@ -205,29 +205,44 @@ Go to [project](https://github.com/orgs/Autonomy-Logic/projects/4) management pa
 Go to [issues](https://github.com/Autonomy-Logic/openplc-editor/issues) page to view the current state of issues in the project.
 
 ## 离线更新 strucpp
-1, 修改 openplc-editor/binary-versions.json 期望的版本
-2, github 下载 指定版本 .tgz 文件 https://github.com/gg2cc/STruCpp/releases/download/v0.8.1-huiz/strucpp-0.8.1-huiz.tgz
-3, cd /home/ld/OpenPLC/openplc-editor && npm install /home/ld/OpenPLC/strucpp-0.6.6.tgz --no-save (估计不能加 no-save , 下次使用的时候确认一下)
-3, cd /home/ld/OpenPLC/openplc-editor && npm install /home/ld/OpenPLC/strucpp-0.6.6.tgz
+1. 从 https://github.com/gg2cc/STruCpp/releases 下载对应版本的 `.tgz`。
+2. 使用 `--no-save --package-lock=false` 安装，避免把本机路径写入依赖清单：
+
+```bash
+cd /home/ld/OpenPLC/openplc-editor
+npm install /home/ld/OpenPLC/package/strcpp/strucpp-1.0.0-huiz.tgz --no-save --package-lock=false
+```
+
+3. CI 发布必须使用仓库内的 `binary-versions.json` 和在线安装脚本，不要提交本地 `.tgz` 路径。
 
 ## 在线更新 strucpp
-1, 修改 openplc-editor/binary-versions.json 期望的版本
-2, cd /home/ld/OpenPLC/openplc-editor && npm run setup:strucpp
+1. 修改 `binary-versions.json` 中的期望版本。
+2. 强制重新安装：
+
+```bash
+cd /home/ld/OpenPLC/openplc-editor
+npm run setup:strucpp -- --force
+```
+
 ## License
 The OpenPLC Editor is licensed under the GPLv3 (see [LICENSE](LICENSE)).
 The baremetal runtime the editor builds into microcontroller firmware is dual-licensed: GPLv3 or a commercial licence. If you are using it in a commercial setting, you may need a commercial licence. Licences can be bought from the OpenPLC Editor (desktop or web) when you upload a program to the device.
 Contributions require agreeing to the [Contributor License Agreement](CLA.md) by ticking its checkbox on the pull request; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## 强制在线更新 strucpp
-npm run setup:strucpp -- --force
-
 ## 使用国内镜像安装/更新依赖 Electron
+
+```bash
 ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npm install
 npx electron --version
-预期输出: v45.5.0
+```
+
+预期输出：`v45.5.0`
 
 ### 如果 Electron 单独缺失，可以只修复 Electron
+
+```bash
 ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ \
   node node_modules/electron/install.js
 npx electron --version
+```
 
