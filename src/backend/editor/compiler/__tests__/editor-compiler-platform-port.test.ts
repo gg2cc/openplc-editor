@@ -653,6 +653,10 @@ describe('createEditorCompilerPlatformPort', () => {
       beforeEach(() => {
         directory = mkdtempSync(join(tmpdir(), 'remote-fallback-'))
         jest.spyOn(localCompiler, 'hasRuntimeV4Toolchain').mockResolvedValue(false)
+        jest.spyOn(localCompiler, 'runtimeV4BuildSettings').mockReturnValue({
+          compilers: { cxx: join(directory, 'missing-g++'), cc: join(directory, 'missing-gcc') },
+          jobs: 2,
+        })
       })
       afterEach(() => {
         jest.restoreAllMocks()
@@ -683,7 +687,7 @@ describe('createEditorCompilerPlatformPort', () => {
           cxx: join(directory, 'arm-gnu-toolchain', 'bin', 'aarch64-none-linux-gnu-g++.exe'),
           cc: join(directory, 'arm-gnu-toolchain', 'bin', 'aarch64-none-linux-gnu-gcc.exe'),
         }
-        jest.spyOn(localCompiler, 'runtimeV4CompilerPaths').mockReturnValue(compilers)
+        jest.spyOn(localCompiler, 'runtimeV4BuildSettings').mockReturnValue({ compilers, jobs: 5 })
         const check = jest.spyOn(localCompiler, 'hasRuntimeV4Toolchain').mockResolvedValue(true)
         const binary = join(directory, 'program.so')
         writeFileSync(binary, 'program')
@@ -696,7 +700,7 @@ describe('createEditorCompilerPlatformPort', () => {
         const result = await port.materializeRuntimeV4Bundle!({ bundle: { 'main.cpp': 'source' } }, jest.fn())
         expect(result.errors).toBeUndefined()
         expect(check).toHaveBeenCalledWith(compilers)
-        expect(program).toHaveBeenCalledWith(expect.objectContaining({ compilers }))
+        expect(program).toHaveBeenCalledWith(expect.objectContaining({ compilers, jobs: 5 }))
         expect(hmi).toHaveBeenCalledWith(expect.objectContaining({ compilers }))
         expect(readFileSync(join(directory, 'local-build', 'program.so'), 'utf8')).toBe('program')
       })

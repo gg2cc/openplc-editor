@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
+import { cpus } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -84,13 +85,23 @@ export interface RuntimeV4LocalCompileOptions {
   outputDir: string
   log: (message: string) => void
   compilers: { cxx: string; cc: string }
+  jobs: number
 }
 
-export function runtimeV4CompilerPaths(editorExecutable = process.execPath): { cxx: string; cc: string } {
-  const bin = join(dirname(editorExecutable), 'arm-gnu-toolchain', 'bin')
+export function runtimeV4BuildSettings(
+  editorExecutable = process.execPath,
+  logicalCpus = cpus().length,
+): {
+  compilers: RuntimeV4LocalCompileOptions['compilers']
+  jobs: number
+} {
+  const bin = join(dirname(dirname(editorExecutable)), 'arm-gnu-toolchain', 'bin')
   return {
-    cxx: join(bin, 'aarch64-none-linux-gnu-g++.exe'),
-    cc: join(bin, 'aarch64-none-linux-gnu-gcc.exe'),
+    compilers: {
+      cxx: join(bin, 'aarch64-none-linux-gnu-g++.exe'),
+      cc: join(bin, 'aarch64-none-linux-gnu-gcc.exe'),
+    },
+    jobs: Math.max(2, Math.floor(logicalCpus / 2)),
   }
 }
 
@@ -203,7 +214,7 @@ export async function compileRuntimeV4Program(options: RuntimeV4LocalCompileOpti
       }
     }
   }
-  await Promise.all([compileGenerated(), compileGenerated()])
+  await Promise.all(Array.from({ length: Math.min(options.jobs, generated.length) }, () => compileGenerated()))
   if (compileError !== undefined) throw compileError
   const shimObject = join(outputDir, 'runtime-v4-entry.o')
   await run(cxx, [...common, ...(hasRetain ? ['-DSTRUCPP_SHIM_HAS_RETAIN'] : []), '-c', shim, '-o', shimObject])

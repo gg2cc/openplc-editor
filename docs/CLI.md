@@ -464,15 +464,24 @@ runtime's forces without the session knowing, so that list can be stale.
 
 ## Building on a running PLC
 
-Runtime v4 builds on Windows using the AArch64 GNU toolchain under
-`<Editor installation directory>\arm-gnu-toolchain\bin\`. Put the full Windows-hosted
-toolchain beside the Editor executable; both `aarch64-none-linux-gnu-g++.exe`
-and `aarch64-none-linux-gnu-gcc.exe` must be in `bin`. The installed CLI uses
-the same directory, not the CLI shim's directory. An Ubuntu-hosted toolchain
-cannot run on Windows. In development mode the directory is relative to the
-Electron executable instead. The target must be AArch64 Linux with compatible
-glibc and libstdc++ versions. No separate sysroot is required for projects that
-use only the libraries bundled with the toolchain.
+Runtime v4 uses a Windows-hosted AArch64 GNU toolchain in a sibling
+directory of the Editor installation. For example:
+
+```text
+D:\Apps\OpenPLC Editor\OpenPLC Editor.exe
+D:\Apps\arm-gnu-toolchain\bin\aarch64-none-linux-gnu-g++.exe
+D:\Apps\arm-gnu-toolchain\bin\aarch64-none-linux-gnu-gcc.exe
+```
+
+The maximum number of concurrent C++ compiler processes is half the logical
+CPU count, rounded down, with a minimum of two. HMI compilation remains
+serial. The previous `openplc-runtime-build.json` is no longer read.
+
+The installed CLI uses the Editor's location, not the CLI shim's directory.
+In development mode these paths are relative to the Electron executable. An
+Ubuntu-hosted toolchain cannot run on Windows. The target must be AArch64 Linux
+with compatible glibc and libstdc++ versions. No separate sysroot is required
+for projects that use only the libraries bundled with the toolchain.
 
 Local compilation leaves the PLC running. GUI deployment asks for confirmation
 after the local build; CLI upload requires `--yes` / `-y` to approve deployment.

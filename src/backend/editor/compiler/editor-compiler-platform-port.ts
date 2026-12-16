@@ -72,7 +72,7 @@ import {
   compileRuntimeV4Program,
   hasRuntimeV4Toolchain,
   runtimeSourceAbi,
-  runtimeV4CompilerPaths,
+  runtimeV4BuildSettings,
 } from './runtime-v4-local-compiler'
 
 /** Every file under `root` as a POSIX path relative to it, skipping arduino-cli's export folder. */
@@ -770,7 +770,7 @@ export function createEditorCompilerPlatformPort(
         )
         const binaryDir = join(context.sourceTargetFolderPath, 'local-build')
         await fs.rm(binaryDir, { recursive: true, force: true })
-        const compilers = runtimeV4CompilerPaths()
+        const { compilers, jobs } = runtimeV4BuildSettings()
         if (!(await hasRuntimeV4Toolchain(compilers))) {
           log(
             `Local AArch64 toolchain not found at ${dirname(compilers.cxx)}; only source files were generated. Deployment will stop the PLC and compile on the runtime.`,
@@ -783,12 +783,13 @@ export function createEditorCompilerPlatformPort(
         if (sourceNames.includes('vpp_plugins.conf') || sourceNames.includes('vpp_plugin')) {
           throw new Error('Locally compiled VPP drivers are not supported')
         }
-        log('Compiling Runtime v4 program locally...', 'info')
+        log(`Compiling Runtime v4 program locally (up to ${jobs} parallel jobs)...`, 'info')
         const options = {
           sourceDir: context.sourceTargetFolderPath,
           runtimeRoot: context.runtimeV4SourcesPath,
           outputDir: join(context.compilationPath, 'local-objects'),
           compilers,
+          jobs,
           log: (message: string) => log(message, 'info'),
         }
         const program = await compileRuntimeV4Program(options)
