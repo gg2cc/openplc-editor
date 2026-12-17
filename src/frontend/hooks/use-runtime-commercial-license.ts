@@ -10,7 +10,8 @@
  * resolves the status from the board's `runtimeLicense`, the VPP licence state
  * and the runtime licence found, stores it, and opens the disclaimer dialog for
  * an unlicensed target. A runtime older than `DUAL_LICENSE_MIN_RUNTIME_VERSION`
- * resolves to `mit` with no licence check.
+ * resolves to `mit` with no licence check. Background delivery outcomes are
+ * intentionally silent and only update state.
  *
  * `useRuntimeCommercialLicense` is what the views read: the stored status and
  * the buy action. Nothing here blocks build, upload, start or debug.
@@ -28,9 +29,8 @@ import {
 } from '@root/middleware/shared/utils/licensing'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { type OpenPLCStore, useOpenPLCStore, useOpenPLCStoreApi } from '../store'
+import { useOpenPLCStore, useOpenPLCStoreApi } from '../store'
 import { isOpenPLCRuntimeTarget, isSimulatorTarget } from '../utils/device'
-import { getErrorMessage } from '../utils/get-error-message'
 import { buildLicenseBuyUrl } from '../utils/license-buy-url'
 
 /** How often a purchase started here is checked for, and for how long. */
@@ -42,14 +42,6 @@ export function boardRuntimeLicense(outcome: DeviceLicenseState): RuntimeCommerc
   if (outcome.state === 'licensed') return 'commercial'
   if (outcome.state === 'unlicensed' || outcome.state === 'unsupported') return 'gpl'
   return null
-}
-
-/** Logs a licence delivery that rejected as a skipped check. */
-function logSkippedCheck(store: OpenPLCStore, error: unknown): void {
-  store.getState().consoleActions.addLog({
-    level: 'debug',
-    message: `Runtime license check skipped: ${getErrorMessage(error)}`,
-  })
 }
 
 export interface RuntimeCommercialLicenseView {
@@ -110,8 +102,7 @@ export function useRuntimeCommercialLicense(): RuntimeCommercialLicenseView {
  * Runs the licence delivery of the connected target and keeps the resolved status in the store. The VPP
  * licence mode is null while the manifest is read, so a vendor board never shows as unlicensed. A failed
  * runtime check keeps what the last successful one found. The no-licence dialog waits for this
- * connection's delivery, so a licence still on its way never shows as GPLv3. A delivery that rejects is
- * logged at debug level as a skipped check.
+ * connection's delivery, so a licence still on its way never shows as GPLv3.
  */
 export function useRuntimeCommercialLicenseOwner(): void {
   const store = useOpenPLCStoreApi()
@@ -167,7 +158,7 @@ export function useRuntimeCommercialLicenseOwner(): void {
 
   const deliverToBoard = useCallback(
     async (isCurrent: () => boolean) => {
-      const { deviceActions, consoleActions } = store.getState()
+      const { deviceActions } = store.getState()
       if (mode !== 'user' || !device.refreshLicense) {
         deviceActions.setBoardRuntimeLicense({ deviceId: null, license: null })
         return
@@ -176,20 +167,13 @@ export function useRuntimeCommercialLicenseOwner(): void {
       if (!isCurrent()) return
       const { outcome } = report
       deviceActions.setBoardRuntimeLicense({ deviceId: report.deviceId ?? null, license: boardRuntimeLicense(outcome) })
-      if (outcome.state === 'check-failed') {
-        consoleActions.addLog({ level: 'debug', message: `Runtime license check skipped: ${outcome.error}` })
-      } else if (outcome.state === 'unlicensed' && outcome.detail) {
-        consoleActions.addLog({ level: 'debug', message: `Runtime license not confirmed: ${outcome.detail}` })
-      } else if (outcome.state === 'licensed' && outcome.how === 'activated') {
-        consoleActions.addLog({ level: 'info', message: 'Commercial runtime license installed on the board.' })
-      }
     },
     [device, mode, store],
   )
 
   const deliverToRuntime = useCallback(
     async (isCurrent: () => boolean) => {
-      const { deviceActions, consoleActions } = store.getState()
+      const { deviceActions } = store.getState()
       if (mitRuntime) {
         deviceActions.setRuntimeHardwareId(null)
         deviceActions.setRuntimeHardwareElements([])
@@ -205,43 +189,17 @@ export function useRuntimeCommercialLicenseOwner(): void {
         return
       }
       if (result.status === 'failed') {
-        consoleActions.addLog({ level: 'debug', message: `Runtime license check skipped: ${result.error}` })
         return
       }
       if (result.status === 'no-hardware-id') {
         deviceActions.setRuntimeHardwareId(null)
         deviceActions.setRuntimeHardwareElements([])
         deviceActions.setRuntimeLicense('gpl')
-        consoleActions.addLog({
-          level: 'debug',
-          message: 'Runtime license not confirmed: the runtime reports no hardware ID.',
-        })
         return
       }
       deviceActions.setRuntimeHardwareId(result.hardwareId)
       deviceActions.setRuntimeHardwareElements(result.elements)
       deviceActions.setRuntimeLicense(result.license)
-      if (result.revoked) {
-        consoleActions.addLog({
-          level: 'warning',
-          message: result.revoked.removed
-            ? `Runtime license ${result.revoked.orderId} was revoked and removed from the target.`
-            : `Runtime license ${result.revoked.orderId} was revoked; removing it failed: ${result.revoked.error ?? 'refused'}`,
-        })
-      }
-      if (result.detail) {
-        consoleActions.addLog({ level: 'debug', message: `Runtime license not confirmed: ${result.detail}` })
-      }
-      for (const upload of result.uploads) {
-        consoleActions.addLog(
-          upload.stored
-            ? { level: 'info', message: `Commercial runtime license ${upload.orderId} installed on the target.` }
-            : {
-                level: 'debug',
-                message: `Runtime license ${upload.orderId} not installed: ${upload.error ?? 'refused'}`,
-              },
-        )
-      }
     },
     [mitRuntime, runtime, store],
   )
@@ -279,10 +237,7 @@ export function useRuntimeCommercialLicenseOwner(): void {
     deviceActions.setRuntimeLicenseChecking(true)
     void deliverRef
       .current(() => !cancelled)
-      .catch((error: unknown) => {
-        if (cancelled) return
-        logSkippedCheck(store, error)
-      })
+      .catch(() => undefined)
       .finally(() => {
         if (cancelled) return
         store.getState().deviceActions.setRuntimeLicenseChecking(false)
@@ -324,10 +279,7 @@ export function useRuntimeCommercialLicenseOwner(): void {
       inFlight = true
       void deliverRef
         .current(() => !stopped)
-        .catch((error: unknown) => {
-          if (stopped) return
-          logSkippedCheck(store, error)
-        })
+        .catch(() => undefined)
         .finally(() => {
           inFlight = false
         })

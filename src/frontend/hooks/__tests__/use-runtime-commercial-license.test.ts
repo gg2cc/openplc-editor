@@ -414,16 +414,16 @@ describe('rejected deliveries', () => {
   afterEach(() => jest.useRealTimers())
   const logs = () => store.getState().logs.map(({ level, message }) => ({ level, message }))
 
-  it('logs a skipped check and settles when the runtime licence sync rejects on connect', async () => {
+  it('silently settles when the runtime licence sync rejects on connect', async () => {
     setup()
     runtimeMock.syncRuntimeLicenses.mockRejectedValue(new Error('IPC channel closed'))
     const { result } = renderOwner()
     await flush()
     expect(result.current.checking).toBe(false)
-    expect(logs()).toContainEqual({ level: 'debug', message: 'Runtime license check skipped: IPC channel closed' })
+    expect(logs()).toEqual([])
   })
 
-  it('logs a skipped check when a purchase-watch sync rejects, and keeps watching', async () => {
+  it('silently keeps watching when a purchase-watch sync rejects', async () => {
     setup({ license: 'gpl' })
     const { result } = renderOwner()
     await flush()
@@ -432,7 +432,7 @@ describe('rejected deliveries', () => {
     runtimeMock.syncRuntimeLicenses.mockRejectedValue(new Error('Edge timeout'))
     await act(async () => jest.advanceTimersByTime(20_000))
     await flush()
-    expect(logs()).toContainEqual({ level: 'debug', message: 'Runtime license check skipped: Edge timeout' })
+    expect(logs()).toEqual([])
     expect(result.current.awaitingPurchase).toBe(true)
     expect(result.current.hardwareId).toBe(ID)
   })
@@ -534,7 +534,7 @@ describe('built-in boards', () => {
     expect(dialog()?.open ?? false).toBe(false)
   })
 
-  it('logs a skipped check and settles when the board licence read rejects', async () => {
+  it('silently settles when the board licence read rejects', async () => {
     getManifest.mockResolvedValue(manifestWith('user'))
     refreshLicense.mockRejectedValue(new Error('IPC channel closed'))
     setupBoard()
@@ -542,10 +542,7 @@ describe('built-in boards', () => {
     await flush()
     expect(result.current.checking).toBe(false)
     expect(result.current.status).toBe('unknown')
-    expect(store.getState().logs.map(({ level, message }) => ({ level, message }))).toContainEqual({
-      level: 'debug',
-      message: 'Runtime license check skipped: IPC channel closed',
-    })
+    expect(store.getState().logs).toEqual([])
     expect(dialog()?.open ?? false).toBe(false)
   })
 
@@ -599,7 +596,7 @@ describe('licence confirmed against Edge on connect', () => {
     return encoded === null ? null : (JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as unknown)
   }
 
-  it('shows GPLv3 and warns when a revoked licence was removed from the runtime', async () => {
+  it('shows GPLv3 silently when a revoked licence was removed from the runtime', async () => {
     setup()
     runtimeMock.syncRuntimeLicenses.mockResolvedValue({
       ...synced('gpl'),
@@ -610,13 +607,10 @@ describe('licence confirmed against Edge on connect', () => {
     await flush()
     expect(result.current.status).toBe('unlicensed')
     expect(store.getState().runtimeConnection.license).toBe('gpl')
-    expect(logs()).toContainEqual({
-      level: 'warning',
-      message: 'Runtime license order_1 was revoked and removed from the target.',
-    })
+    expect(logs()).toEqual([])
   })
 
-  it('warns with the reason when the runtime refused to remove a revoked licence', async () => {
+  it('stays silent when the runtime refuses to remove a revoked licence', async () => {
     setup()
     runtimeMock.syncRuntimeLicenses.mockResolvedValue({
       ...synced('gpl'),
@@ -626,10 +620,7 @@ describe('licence confirmed against Edge on connect', () => {
     const { result } = renderOwner()
     await flush()
     expect(result.current.status).toBe('unlicensed')
-    expect(logs()).toContainEqual({
-      level: 'warning',
-      message: 'Runtime license order_1 was revoked; removing it failed: HTTP 405',
-    })
+    expect(logs()).toEqual([])
   })
 
   it('logs no revocation for an active licence', async () => {
@@ -641,7 +632,7 @@ describe('licence confirmed against Edge on connect', () => {
     expect(logs().some(({ level }) => level === 'warning')).toBe(false)
   })
 
-  it('reports the licence installed on connect', async () => {
+  it('installs the licence silently on connect', async () => {
     setup()
     runtimeMock.syncRuntimeLicenses.mockResolvedValue({
       ...synced('commercial', [{ orderId: 'order_9', stored: true }]),
@@ -650,10 +641,7 @@ describe('licence confirmed against Edge on connect', () => {
     const { result } = renderOwner()
     await flush()
     expect(result.current.status).toBe('licensed')
-    expect(logs()).toContainEqual({
-      level: 'info',
-      message: 'Commercial runtime license order_9 installed on the target.',
-    })
+    expect(logs()).toEqual([])
   })
 
   it('puts the vPLC elements, with its instance element, in the purchase link', async () => {
