@@ -236,7 +236,7 @@ export interface EditorCompilerPlatformPortContext {
   startIntervalMs: number
 }
 
-async function stopRuntimeForRemoteBuild(context: EditorCompilerPlatformPortContext, ip: string): Promise<void> {
+async function stopRuntimeBeforeDeployment(context: EditorCompilerPlatformPortContext, ip: string): Promise<void> {
   const deadline = Date.now() + context.startTimeoutMs
   let stopRequested = false
   const parseStatus = (body: string): string => {
@@ -248,12 +248,12 @@ async function stopRuntimeForRemoteBuild(context: EditorCompilerPlatformPortCont
   }
   while (Date.now() < deadline) {
     const status = await context.mainProcessBridge.makeRuntimeApiRequest(ip, '/api/status', parseStatus)
-    if (!status.success) throw new Error(`Could not check PLC status before remote compilation: ${status.error}`)
+    if (!status.success) throw new Error(`Could not check PLC status before deployment: ${status.error}`)
     const state = status.data?.replace(/^STATUS:\s*/, '')
     if (state && ['STOPPED', 'EMPTY', 'INIT', 'ERROR'].includes(state)) return
     if (state === 'RUNNING' && !stopRequested) {
       const stop = await context.mainProcessBridge.makeRuntimeApiRequest(ip, '/api/stop-plc', parseStatus)
-      if (!stop.success) throw new Error(`Could not stop PLC before remote compilation: ${stop.error}`)
+      if (!stop.success) throw new Error(`Could not stop PLC before deployment: ${stop.error}`)
       if (stop.data?.includes('STOP:OK')) stopRequested = true
       else if (!stop.data?.includes('BUSY')) throw new Error(`PLC refused to stop: ${stop.data || 'unknown response'}`)
     } else if (state !== 'RUNNING' && state !== 'TRANSITIONING') {
@@ -261,7 +261,7 @@ async function stopRuntimeForRemoteBuild(context: EditorCompilerPlatformPortCont
     }
     await new Promise((resolve) => setTimeout(resolve, context.startIntervalMs))
   }
-  throw new Error('Timed out waiting for the PLC to stop before remote compilation')
+  throw new Error('Timed out waiting for the PLC to stop before deployment')
 }
 
 /**
@@ -492,9 +492,9 @@ export function createEditorCompilerPlatformPort(
           return { ok: false }
         }
 
-        if (mode === 'remote') {
-          await stopRuntimeForRemoteBuild(context, deviceContext.ip)
-        }
+        log('Stopping PLC before deployment...', 'info')
+        await stopRuntimeBeforeDeployment(context, deviceContext.ip)
+        log('PLC stopped. Deploying the new program...', 'info')
 
         const deployOutcome = await deployRuntimeProgram({
           uploadProgram: () =>

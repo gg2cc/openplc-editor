@@ -404,22 +404,12 @@ export const DefaultWorkspaceActivityBar = ({ zoom }: DefaultWorkspaceActivityBa
             isSimulator: isSimulatorBoard,
             runtimeIpAddress: deviceDefinitions.configuration.runtimeIpAddress || null,
             runtimeJwtToken: store.getState().runtimeConnection.jwtToken || null,
-            confirmDeployment: async (mode) => {
+            confirmDeployment: () => {
               if (aiChangesUnreviewed(store)) {
                 addLog({ level: 'error', message: AI_PENDING_CHANGES_REFUSAL })
-                return false
+                return Promise.resolve(false)
               }
-              const response = await showDeviceDialog(
-                store,
-                'warning',
-                'Deploy program',
-                mode === 'remote'
-                  ? 'Local toolchain not found. The PLC will stop before the program is compiled on the runtime. Continue?'
-                  : 'Local compilation succeeded. Deploying will stop the PLC before installing the new program.',
-                ['Cancel', 'Stop PLC and Deploy'],
-                { primaryButtonIndex: 1, dismissButtonIndex: 0 },
-              )
-              return response === 1 && !aiChangesUnreviewed(store)
+              return Promise.resolve(!aiChangesUnreviewed(store))
             },
             communicationPort: deviceDefinitions.configuration.communicationPort || undefined,
             vendorScreenData: deviceDefinitions.configuration.vendorScreenData,

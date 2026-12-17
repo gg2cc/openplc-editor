@@ -541,7 +541,9 @@ describe('createEditorCompilerPlatformPort', () => {
             .mockImplementation(async (_ip: string, endpoint: string) =>
               endpoint === '/api/capabilities'
                 ? { success: true, data: { precompiledRuntimeAbi: await runtimeSourceAbi(runtimeV4SourcesPath) } }
-                : { success: false, error: 'not connected' },
+                : endpoint === '/api/status'
+                  ? { success: true, data: 'STATUS:STOPPED' }
+                  : { success: false, error: 'not connected' },
             ),
           makeRuntimeApiUpload: jest.fn().mockResolvedValue({ success: true, data: '{}' }),
         },
@@ -703,6 +705,53 @@ describe('createEditorCompilerPlatformPort', () => {
         expect(program).toHaveBeenCalledWith(expect.objectContaining({ compilers, jobs: 5 }))
         expect(hmi).toHaveBeenCalledWith(expect.objectContaining({ compilers }))
         expect(readFileSync(join(directory, 'local-build', 'program.so'), 'utf8')).toBe('program')
+      })
+
+      it('stops a running PLC before installing a locally compiled program', async () => {
+        jest.spyOn(localCompiler, 'hasRuntimeV4Toolchain').mockResolvedValue(true)
+        const binary = join(directory, 'program.so')
+        writeFileSync(binary, 'program')
+        jest.spyOn(localCompiler, 'compileRuntimeV4Program').mockResolvedValue(binary)
+        jest.spyOn(localCompiler, 'compileRuntimeV4Hmi').mockResolvedValue(null)
+        const abi = await runtimeSourceAbi(join(process.cwd(), 'resources', 'sources', 'runtime-v4'))
+        jest.spyOn(localCompiler, 'runtimeSourceAbi').mockResolvedValue(abi)
+        const calls: string[] = []
+        let statuses = 0
+        const context = makeUploadContext({
+          sourceTargetFolderPath: directory,
+          runtimeV4SourcesPath: join(process.cwd(), 'resources', 'sources', 'runtime-v4'),
+          mainProcessBridge: {
+            makeRuntimeApiRequest: jest.fn().mockImplementation(async (_ip, endpoint) => {
+              calls.push(endpoint)
+              if (endpoint === '/api/capabilities') {
+                return { success: true, data: { precompiledRuntimeAbi: abi } }
+              }
+              if (endpoint === '/api/status') {
+                return { success: true, data: statuses++ === 0 ? 'STATUS:RUNNING' : 'STATUS:STOPPED' }
+              }
+              if (endpoint === '/api/stop-plc') return { success: true, data: 'STOP:OK' }
+              if (endpoint === '/api/compilation-status') {
+                return { success: true, data: { status: 'SUCCESS', logs: [], exit_code: 0 } }
+              }
+              if (endpoint === '/api/start-plc') return { success: true, data: 'START:OK' }
+              return { success: false, error: `Unexpected endpoint ${endpoint}` }
+            }),
+            makeRuntimeApiUpload: jest.fn().mockImplementation(async () => {
+              calls.push('upload')
+              return { success: true, data: '{}' }
+            }),
+          },
+        })
+        const port = createEditorCompilerPlatformPort(makeHandlers(), context)
+        await port.materializeRuntimeV4Bundle!({ bundle: { 'main.cpp': 'source' } }, jest.fn())
+
+        const result = await port.uploadRuntimeV4(
+          { bundle: {}, context: deviceContext, supportsProjectSnapshot: false },
+          jest.fn(),
+        )
+
+        expect(result.ok).toBe(true)
+        expect(calls.slice(1, 5)).toEqual(['/api/status', '/api/stop-plc', '/api/status', 'upload'])
       })
 
       it('warns, removes stale binaries and deploys source to the legacy endpoint', async () => {
