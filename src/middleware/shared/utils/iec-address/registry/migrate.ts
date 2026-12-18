@@ -282,7 +282,13 @@ export function migrateToRegistry(inputs: PoolInputs): IecAddressRegistry {
         if (bus.enabled === false) continue
         const channels: RegistryChannel[] = []
         const addCanopenAddress = (channelId: string, address: string | undefined): void => {
-          const channel = seedChannel(channelId, address, undefined, `canopen:${deviceName}:${busIndex}:${channelId}`, true)
+          const channel = seedChannel(
+            channelId,
+            address,
+            undefined,
+            `canopen:${deviceName}:${busIndex}:${channelId}`,
+            true,
+          )
           if (channel) channels.push(channel)
         }
 
@@ -338,11 +344,15 @@ export function migrateToRegistry(inputs: PoolInputs): IecAddressRegistry {
         }
       }
 
-      addSerialRange('rx', serial.rxAddress, serial.rxCapacity)
+      if (!serial.dmx512Enabled) addSerialRange('rx', serial.rxAddress, serial.rxCapacity)
       addSerialRange('tx', serial.txAddress, serial.txCapacity)
       for (const [channelId, address] of [
-        ['rx-length', serial.rxLengthAddress],
-        ['rx-sequence', serial.rxSequenceAddress],
+        ...(!serial.dmx512Enabled
+          ? ([
+              ['rx-length', serial.rxLengthAddress],
+              ['rx-sequence', serial.rxSequenceAddress],
+            ] as const)
+          : []),
         ['tx-length', serial.txLengthAddress],
         ['tx-trigger', serial.txTriggerAddress],
         ['tx-sequence', serial.txSequenceAddress],

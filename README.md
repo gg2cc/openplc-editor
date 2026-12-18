@@ -94,6 +94,14 @@ applied. Save the project and compile/upload to deploy the changes.
 The build includes `conf/serial.json` and the runtime enables its native plugin.
 Each IO mapping includes a visible Chinese usage description for its buffer,
 length, sequence, send trigger or status, including handshake and error meanings.
+The serial parameters can optionally enable **DMX512 protocol**. Enabling it
+immediately applies and locks the standard serial parameters to 250000 baud,
+8 data bits, no parity and 2 stop bits. Disabling DMX512 keeps those values
+but makes them editable again. This is a per-port TX configuration flag:
+unchecked projects preserve the existing `serial.json` shape, while a checked
+mapping emits `dmx512_enabled: true` with the standard parameters. Older
+projects load with the option disabled. The editor only generates this flag;
+the current Runtime does not implement DMX512 framing yet.
 RX idle gap and TX write timeout have compact help icons; their Chinese explanations
 appear on mouse hover or keyboard focus rather than occupying space below the
 fields. Idle gap controls receive publication, while TX timeout bounds OS writes,

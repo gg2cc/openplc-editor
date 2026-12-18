@@ -1,4 +1,5 @@
-import { defaultSerialConfig } from '../../../../../middleware/shared/utils/serial-config'
+import { defaultSerialConfig, DMX512_SERIAL_PARAMETERS } from '../../../../../middleware/shared/utils/serial-config'
+import { RUNTIME_V4_S7_PROFILE } from '../../../../../middleware/shared/utils/target-capabilities'
 import type { PLCRemoteDevice } from '../../../types/PLC/open-plc'
 import { PLCRemoteDeviceSchema } from '../../../types/PLC/open-plc'
 import { generateRuntimeConfs } from '../../../compile/steps/generate-confs'
@@ -21,6 +22,8 @@ it('persists the serial device and emits the actual runtime upload config', () =
     instances: [],
     debugMapContent: '{}',
     log: jest.fn(),
+    runtimeVersion: null,
+    s7Profile: RUNTIME_V4_S7_PROFILE,
   })
   const files = composeRuntimeV4Bundle({
     programSt: '',
@@ -76,6 +79,33 @@ it('normalizes addresses and supports multiple independent ports and serial para
   })
 })
 
+it('only emits the DMX512 runtime flag when it is enabled for the TX mapping', () => {
+  const source = device()
+  expect(JSON.parse(generateSerialConfig([source])!).ports[0]).not.toHaveProperty('dmx512_enabled')
+  if (!source.serialConfig) throw new Error('Missing test config')
+  source.serialConfig = { ...source.serialConfig, ...DMX512_SERIAL_PARAMETERS, dmx512Enabled: true }
+  expect(JSON.parse(generateSerialConfig([source])!).ports[0]).toMatchObject({
+    baud_rate: 250000,
+    data_bits: 8,
+    stop_bits: 2,
+    parity: 'N',
+    dmx512_enabled: true,
+  })
+  const output = JSON.parse(generateSerialConfig([source])!).ports[0]
+  expect(output).not.toHaveProperty('rx_address')
+  expect(output).not.toHaveProperty('rx_capacity')
+  expect(output).not.toHaveProperty('rx_length_address')
+  expect(output).not.toHaveProperty('rx_sequence_address')
+  expect(output).not.toHaveProperty('idle_gap_ms')
+})
+
+it('rejects DMX512 with non-standard serial parameters', () => {
+  const source = device()
+  if (!source.serialConfig) throw new Error('Missing test config')
+  source.serialConfig = { ...source.serialConfig, ...DMX512_SERIAL_PARAMETERS, dmx512Enabled: true, stopBits: 1 }
+  expect(() => generateSerialConfig([source])).toThrow('DMX512 requires stopBits=2')
+})
+
 it.each([
   { rxAddress: '%IB1000' },
   { txAddress: '%QB1000' },
@@ -112,6 +142,15 @@ it.each(['rs232', 'rs485'])('loads older %s projects but removes mode and manual
   }
   expect(JSON.parse(generateSerialConfig([legacyDevice])!).ports[0]).not.toHaveProperty('mode')
   expect(generateSerialConfig([saved])).not.toContain('rts_')
+})
+
+it('loads serial projects created before the DMX512 option with the option disabled', () => {
+  const source = device()
+  if (!source.serialConfig) throw new Error('Missing test config')
+  const { dmx512Enabled: _dmx512Enabled, ...legacyConfig } = source.serialConfig
+  const saved = PLCRemoteDeviceSchema.parse({ ...source, serialConfig: legacyConfig })
+  expect(saved.serialConfig?.dmx512Enabled).toBe(false)
+  expect(JSON.parse(generateSerialConfig([saved])!).ports[0]).not.toHaveProperty('dmx512_enabled')
 })
 
 it('rejects duplicate ports, overlapping byte ranges and missing configuration', () => {

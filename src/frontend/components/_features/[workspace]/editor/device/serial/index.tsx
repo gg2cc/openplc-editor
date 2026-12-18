@@ -4,11 +4,13 @@ import { ZodError } from 'zod'
 import type { PLCRemoteDevice, SerialConfig } from '../../../../../../../middleware/shared/ports/types'
 import {
   defaultSerialConfig,
+  DMX512_SERIAL_PARAMETERS,
   SERIAL_BAUD_RATES,
   validateSerialConfigs,
 } from '../../../../../../../middleware/shared/utils/serial-config'
 import { useOpenPLCStore } from '../../../../../../store'
 import { getErrorMessage } from '../../../../../../utils/get-error-message'
+import { Checkbox } from '../../../../../_atoms/checkbox'
 import { InputWithRef } from '../../../../../_atoms/input'
 import { Label } from '../../../../../_atoms/label'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../../../../../_atoms/select'
@@ -142,11 +144,21 @@ function SerialForm({ name, initial, devices }: SerialFormProps) {
     setDraft(candidate)
     save(candidate)
   }
-  const selectField = (label: string, value: string, options: readonly string[], onChange: (value: string) => void) => (
+  const selectField = (
+    label: string,
+    value: string,
+    options: readonly string[],
+    onChange: (value: string) => void,
+    disabled = false,
+  ) => (
     <div className='flex items-center gap-2'>
       <Label className={labelStyles}>{label}</Label>
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger aria-label={label} withIndicator className={selectTriggerStyles} />
+      <Select value={value} onValueChange={onChange} disabled={disabled}>
+        <SelectTrigger
+          aria-label={label}
+          withIndicator
+          className={`${selectTriggerStyles} disabled:cursor-not-allowed disabled:opacity-50`}
+        />
         <SelectContent className={selectContentStyles}>
           {options.map((option) => (
             <SelectItem key={option} value={option} className={selectItemStyles}>
@@ -159,6 +171,14 @@ function SerialForm({ name, initial, devices }: SerialFormProps) {
       </Select>
     </div>
   )
+  const dmxParametersLocked = draft.dmx512Enabled === true
+  const setDmx512Enabled = (enabled: boolean) => {
+    const candidate = enabled
+      ? { ...draft, ...DMX512_SERIAL_PARAMETERS, dmx512Enabled: true }
+      : { ...draft, dmx512Enabled: false }
+    setDraft(candidate)
+    save(candidate)
+  }
 
   return (
     <div aria-label='Remote device content container' className='flex h-full w-full flex-col overflow-auto p-4'>
@@ -179,18 +199,58 @@ function SerialForm({ name, initial, devices }: SerialFormProps) {
             onBlur={() => save()}
           />
         </div>
-        {selectField('Baud Rate', String(draft.baudRate), SERIAL_BAUD_RATES.map(String), (value) =>
-          changeAndSave('baudRate', Number(value)),
+        {selectField(
+          'Baud Rate',
+          String(draft.baudRate),
+          SERIAL_BAUD_RATES.map(String),
+          (value) => changeAndSave('baudRate', Number(value)),
+          dmxParametersLocked,
         )}
-        {selectField('Data Bits', String(draft.dataBits), ['7', '8'], (value) => {
-          if (value === '7' || value === '8') changeAndSave('dataBits', value === '7' ? 7 : 8)
-        })}
-        {selectField('Parity', draft.parity, ['N', 'E', 'O'], (value) => {
-          if (value === 'N' || value === 'E' || value === 'O') changeAndSave('parity', value)
-        })}
-        {selectField('Stop Bits', String(draft.stopBits), ['1', '2'], (value) => {
-          if (value === '1' || value === '2') changeAndSave('stopBits', value === '1' ? 1 : 2)
-        })}
+        {selectField(
+          'Data Bits',
+          String(draft.dataBits),
+          ['7', '8'],
+          (value) => {
+            if (value === '7' || value === '8') changeAndSave('dataBits', value === '7' ? 7 : 8)
+          },
+          dmxParametersLocked,
+        )}
+        {selectField(
+          'Parity',
+          draft.parity,
+          ['N', 'E', 'O'],
+          (value) => {
+            if (value === 'N' || value === 'E' || value === 'O') changeAndSave('parity', value)
+          },
+          dmxParametersLocked,
+        )}
+        {selectField(
+          'Stop Bits',
+          String(draft.stopBits),
+          ['1', '2'],
+          (value) => {
+            if (value === '1' || value === '2') changeAndSave('stopBits', value === '1' ? 1 : 2)
+          },
+          dmxParametersLocked,
+        )}
+        <TooltipProvider>
+          <div className='flex items-center gap-2'>
+            <Label htmlFor='serial-dmx512-enabled' className={labelStyles}>
+              DMX512
+            </Label>
+            <Checkbox
+              id='serial-dmx512-enabled'
+              checked={dmxParametersLocked}
+              onCheckedChange={(checked) => setDmx512Enabled(checked === true)}
+              aria-describedby='serial-dmx512-description'
+              aria-label='DMX512 protocol'
+            />
+            <FieldHelpIcon text='启用后自动使用 DMX512 标准串口参数及协议：250000 baud、8 数据位、无校验、2 停止位。' />
+            <span id='serial-dmx512-description' className='sr-only'>
+              Enable DMX512 standard serial parameters
+            </span>
+          </div>
+        </TooltipProvider>
         <TooltipProvider>
           {numberFields.map(([key, label, min, max, description]) => (
             <div key={key} className='flex items-center gap-2'>
@@ -203,7 +263,8 @@ function SerialForm({ name, initial, devices }: SerialFormProps) {
                 min={min}
                 max={max}
                 value={draft[key]}
-                className={inputStyles}
+                disabled={dmxParametersLocked && (key === 'rxCapacity' || key === 'idleGapMs')}
+                className={`${inputStyles} disabled:cursor-not-allowed disabled:opacity-50`}
                 onChange={(event) => change(key, Number(event.target.value))}
                 onBlur={() => save()}
               />
@@ -251,7 +312,8 @@ function SerialForm({ name, initial, devices }: SerialFormProps) {
                       id={`serial-${key}`}
                       aria-describedby={`serial-${key}-description`}
                       value={draft[key]}
-                      className={inputStyles}
+                      disabled={dmxParametersLocked && key.startsWith('rx')}
+                      className={`${inputStyles} disabled:cursor-not-allowed disabled:opacity-50`}
                       onChange={(event) => change(key, event.target.value)}
                       onBlur={() => save()}
                     />

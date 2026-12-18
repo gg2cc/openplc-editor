@@ -600,6 +600,7 @@ export interface SerialConfig {
   txLengthAddress: string
   txTriggerAddress: string
   txSequenceAddress: string
+  dmx512Enabled: boolean
   statusAddress: string
   idleGapMs: number
   txTimeoutMs: number

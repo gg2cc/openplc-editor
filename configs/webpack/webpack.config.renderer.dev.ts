@@ -220,6 +220,10 @@ const configuration: webpack.Configuration = {
     __filename: false,
   },
 
+  watchOptions: {
+    ignored: ['**/node_modules/**', '**/coverage/**', '**/release/**'],
+  },
+
   devServer: {
     port,
     compress: true,

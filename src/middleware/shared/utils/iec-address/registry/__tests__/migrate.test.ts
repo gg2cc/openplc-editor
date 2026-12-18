@@ -119,25 +119,40 @@ describe('migrateToRegistry', () => {
           canConfig: {
             portStatusPlcAddress: '%IB1000',
             rxFrames: [{ canId: '0x123', mappings: [{ byteOffset: 0, dataType: 'u16', plcAddress: '%IW1001' }] }],
-            txFrames: [{ canId: '0x124', enablePlcAddress: '%QX10.7', mappings: [{ byteOffset: 0, dataType: 'u32', plcAddress: '%QD300' }] }],
+            txFrames: [
+              {
+                canId: '0x124',
+                enablePlcAddress: '%QX10.7',
+                mappings: [{ byteOffset: 0, dataType: 'u32', plcAddress: '%QD300' }],
+              },
+            ],
           },
         },
         {
           name: 'canopen0',
           protocol: 'canopen',
           canopenConfig: {
-            buses: [{
-              name: 'can0',
-              interface: 'can0',
-              bitrate: 500000,
-              busStatusPlcAddress: '%IB1002',
-              slaves: [{
-                name: 'drive',
-                nodeId: 1,
-                statusPlcAddress: '%IB1003',
-                rpdo: [{ index: 0x2000, mapping: [{ index: 0x2000, subIndex: 0, dataType: 'u16', plcAddress: '%IW1004' }] }],
-              }],
-            }],
+            buses: [
+              {
+                name: 'can0',
+                interface: 'can0',
+                bitrate: 500000,
+                busStatusPlcAddress: '%IB1002',
+                slaves: [
+                  {
+                    name: 'drive',
+                    nodeId: 1,
+                    statusPlcAddress: '%IB1003',
+                    rpdo: [
+                      {
+                        index: 0x2000,
+                        mapping: [{ index: 0x2000, subIndex: 0, dataType: 'u16', plcAddress: '%IW1004' }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
           },
         },
         {
@@ -173,6 +188,37 @@ describe('migrateToRegistry', () => {
     expect(reg.assignments[channelKey('canopen:canopen0:0', 'slave-status:0')]).toBe('%IB1003')
     expect(reg.assignments[channelKey('serial:serial0', 'rx:0')]).toBe('%IB200')
     expect(reg.assignments[channelKey('serial:serial0', 'rx:2')]).toBe('%IB202')
+  })
+
+  it('does not reserve RX mappings for a DMX512 serial port', () => {
+    const inputs: PoolInputs = {
+      remoteDevices: [
+        {
+          name: 'lights',
+          protocol: 'serial',
+          serialConfig: {
+            dmx512Enabled: true,
+            rxAddress: '%IB200',
+            rxCapacity: 3,
+            rxLengthAddress: '%IW0',
+            rxSequenceAddress: '%IW1',
+            txAddress: '%QB200',
+            txCapacity: 2,
+            txLengthAddress: '%QW0',
+            txTriggerAddress: '%QX0.0',
+            txSequenceAddress: '%IW2',
+            statusAddress: '%IB64',
+          },
+        },
+      ],
+    }
+
+    const reg = migrateToRegistry(inputs)
+
+    expect(reg.assignments[channelKey('serial:lights', 'rx:0')]).toBeUndefined()
+    expect(reg.assignments[channelKey('serial:lights', 'rx-length')]).toBeUndefined()
+    expect(reg.assignments[channelKey('serial:lights', 'rx-sequence')]).toBeUndefined()
+    expect(reg.assignments[channelKey('serial:lights', 'tx:0')]).toBe('%QB200')
   })
 
   it('skips unparseable modbus points and ethercat mappings', () => {

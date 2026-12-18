@@ -83,7 +83,7 @@ it('uses a generic Serial page without mode or advanced controls and saves selec
   expect(screen.getByRole('heading', { name: 'Remote Device: Serial0' })).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'IO Tag Mapping' })).toBeTruthy()
   expect(screen.getByRole('columnheader', { name: 'PLC Address' })).toBeTruthy()
-  expect(screen.queryByRole('checkbox')).toBeNull()
+  expect(screen.getByRole('checkbox', { name: 'DMX512 protocol' })).toBeTruthy()
   expect(screen.queryByText(/advanced settings/i)).toBeNull()
   expect(screen.queryByText(/RTS active high/i)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Apply configuration' })).toBeNull()
@@ -96,6 +96,38 @@ it('uses a generic Serial page without mode or advanced controls and saves selec
   fireEvent.keyDown(screen.getByLabelText('Stop Bits'), { key: 'Enter' })
   fireEvent.click(screen.getByRole('option', { name: '2' }))
   expect(mockUpdate).toHaveBeenLastCalledWith('Serial0', { ...defaultSerialConfig(), parity: 'E', stopBits: 2 })
+})
+
+it('enables DMX512 and immediately applies and saves the standard serial parameters', () => {
+  render(<SerialDeviceEditor />)
+  const checkbox = screen.getByRole('checkbox', { name: 'DMX512 protocol' })
+  expect(checkbox.getAttribute('data-state')).toBe('unchecked')
+  fireEvent.click(checkbox)
+  expect(mockUpdate).toHaveBeenCalledWith('Serial0', {
+    ...defaultSerialConfig(),
+    baudRate: 250000,
+    dataBits: 8,
+    parity: 'N',
+    stopBits: 2,
+    dmx512Enabled: true,
+  })
+  expect(mockDirty).toHaveBeenCalledWith('Serial0')
+  expect(screen.getByLabelText('Baud Rate').getAttribute('data-disabled')).toBe('')
+  expect(screen.getByLabelText<HTMLInputElement>('RX byte buffer (%IB)').disabled).toBe(true)
+  expect(screen.getByLabelText<HTMLInputElement>('Received length (%IW)').disabled).toBe(true)
+  expect(screen.getByLabelText<HTMLInputElement>('RX sequence (%IW)').disabled).toBe(true)
+  expect(screen.getByLabelText<HTMLInputElement>('RX buffer capacity').disabled).toBe(true)
+  expect(screen.getByLabelText<HTMLInputElement>('RX idle gap (ms)').disabled).toBe(true)
+  expect(screen.getByLabelText<HTMLInputElement>('TX byte buffer (%QB)').disabled).toBe(false)
+  fireEvent.click(checkbox)
+  expect(mockUpdate).toHaveBeenLastCalledWith('Serial0', {
+    ...defaultSerialConfig(),
+    baudRate: 250000,
+    dataBits: 8,
+    parity: 'N',
+    stopBits: 2,
+    dmx512Enabled: false,
+  })
 })
 
 it('validates numeric edits on blur without persisting out-of-range values', () => {

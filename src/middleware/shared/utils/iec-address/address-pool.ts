@@ -153,6 +153,7 @@ export interface PoolRemoteDeviceInput {
     }>
   }
   serialConfig?: {
+    dmx512Enabled?: boolean
     rxAddress: string
     rxCapacity: number
     rxLengthAddress: string
